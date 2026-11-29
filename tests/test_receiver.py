@@ -2,6 +2,7 @@
 
 import asyncio
 from copy import deepcopy
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 import gzip
@@ -17,24 +18,33 @@ from zoneinfo import ZoneInfo
 
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
+# Keep these real modules loaded when patch.dict restores sys.modules.
+from cryptography import x509  # noqa: F401
+from cryptography.hazmat.primitives.asymmetric import padding, rsa  # noqa: F401
 
 
 class DiskStore:
     """Model the public Store methods with independent reads after a restart."""
 
     def __init__(self, hass, version, key, **options):
-        self.path = hass.directory / key
+        self.hass = hass
+        self.key = key
         self.version = version
         self.options = options
         self.writes = 0
         self.fail = False
         hass.store = self
 
+    @property
+    def path(self):
+        return self.hass.directory / self.key
+
     async def async_load(self):
         return json.loads(self.path.read_text("utf-8")) if self.path.exists() else None
 
     async def async_save(self, state):
         if not self.fail:
+            self.path.parent.mkdir(exist_ok=True)
             self.path.write_text(json.dumps(state), encoding="utf-8")
             self.writes += 1
 
@@ -163,6 +173,30 @@ def fake_module(name, **attributes):
     return module
 
 
+current_request = ContextVar("current_request", default=None)
+is_cloud_request = ContextVar("is_cloud_request", default=False)
+
+
+def websocket_command(schema):
+    def decorate(handler):
+        handler.command = schema["type"]
+        return handler
+    return decorate
+
+
+def require_admin(handler):
+    async def enforce(hass, connection, msg):
+        if connection.user is None or not connection.user.is_admin:
+            connection.send_error(msg["id"], "unauthorized", "Administrator required")
+            return
+        await handler(hass, connection, msg)
+    return enforce
+
+
+async def register_panel(hass, **options):
+    hass.panels[options["frontend_url_path"]] = options
+
+
 with patch.dict(
     "sys.modules",
     {
@@ -175,6 +209,20 @@ with patch.dict(
                 async_generate_id=lambda: token_hex(32),
                 async_generate_path=lambda key: f"/api/webhook/{key}",
             ),
+            websocket_api=SimpleNamespace(
+                websocket_command=websocket_command,
+                require_admin=require_admin,
+                async_response=lambda handler: handler,
+                async_register_command=lambda hass, handler: hass.ws_commands.update(
+                    {handler.command: handler},
+                ),
+            ),
+        ),
+        "homeassistant.components.http": fake_module(
+            "homeassistant.components.http", HomeAssistantView=object, current_request=current_request,
+        ),
+        "homeassistant.components.panel_custom": fake_module(
+            "homeassistant.components.panel_custom", async_register_panel=register_panel,
         ),
         "homeassistant.config_entries": fake_module(
             "homeassistant.config_entries", ConfigEntry=SimpleNamespace, ConfigFlow=ConfigFlow
@@ -189,13 +237,14 @@ with patch.dict(
             SensorDeviceClass=SimpleNamespace(TIMESTAMP="timestamp", ENUM="enum"),
         ),
         "homeassistant.const": fake_module(
-            "homeassistant.const", Platform=SimpleNamespace(CALENDAR="calendar", SENSOR="sensor")
+            "homeassistant.const", Platform=SimpleNamespace(CALENDAR="calendar", SENSOR="sensor"),
+            EVENT_HOMEASSISTANT_STOP="homeassistant_stop",
         ),
         "homeassistant.core": fake_module(
             "homeassistant.core", HomeAssistant=object, callback=lambda function: function
         ),
         "homeassistant.exceptions": fake_module(
-            "homeassistant.exceptions", ConfigEntryError=RuntimeError
+            "homeassistant.exceptions", ConfigEntryError=RuntimeError, HomeAssistantError=RuntimeError
         ),
         "homeassistant.helpers": fake_module("homeassistant.helpers"),
         "homeassistant.helpers.dispatcher": fake_module(
@@ -210,19 +259,70 @@ with patch.dict(
         ),
         "homeassistant.helpers.storage": fake_module("homeassistant.helpers.storage", Store=DiskStore),
         "homeassistant.util": fake_module("homeassistant.util", dt=dt_api),
+        "hass_nabucasa": fake_module(
+            "hass_nabucasa", remote=SimpleNamespace(is_cloud_request=is_cloud_request),
+        ),
+        "probatio": fake_module(
+            "probatio", Optional=lambda name: name, Any=lambda *choices: choices,
+            Schema=lambda _schema, **_options: dict, ALLOW_EXTRA=object(),
+        ),
     },
 ):
     from custom_components.horeveil import async_remove_entry, async_setup_entry, async_unload_entry
     from custom_components.horeveil.calendar import async_setup_entry as setup_calendar
     from custom_components.horeveil.config_flow import HoreveilConfigFlow
     from custom_components.horeveil.const import RELAY_HEADER, RELAY_TOKEN, WEBHOOK_ID
+    from custom_components.horeveil import pairing as pairing_module
+    from custom_components.horeveil import pairing_http as pairing_http_module
+    from custom_components.horeveil import pairing_ha as pairing_ha_module
+    from custom_components.horeveil import pairing_signed as pairing_signed_module
+    from custom_components.horeveil import async_setup as setup_domain
     from custom_components.horeveil import receiver as receiver_module
+    from custom_components.horeveil.storage import StoreReadError
     from custom_components.horeveil.sensor import async_setup_entry as setup_sensors
     from custom_components.horeveil.snapshot import MAX_BYTES
 
 
 CONTRACT = Path(__file__).resolve().parents[1] / "docs" / "CALENDAR_SNAPSHOT_SCHEMA_V1.md"
-EXAMPLE = json.loads(CONTRACT.read_text("utf-8").split("```json\n", 1)[1].split("```", 1)[0])
+EXAMPLE_SECTION = CONTRACT.read_text("utf-8").split("\n## Exemple\n", 1)[1]
+EXAMPLE = json.loads(EXAMPLE_SECTION.split("```json\n", 1)[1].split("```", 1)[0])
+
+
+class CalendarStoreReadTests(unittest.IsolatedAsyncioTestCase):
+    async def test_absence_invalid_data_and_quarantine(self):
+        directory = self.enterContext(TemporaryDirectory(dir=Path(__file__).resolve().parents[1]))
+        store = DiskStore(SimpleNamespace(directory=Path(directory)), 1, "calendar")
+        read = receiver_module.async_load_calendar_store
+        self.assertEqual(await read(store), ({}, None))
+        quarantine = store.path.with_name("calendar.corrupt.recette")
+        quarantine.write_bytes(b"{")
+        for _ in range(2):
+            with self.assertRaises(StoreReadError) as error:
+                await read(store)
+            self.assertEqual(error.exception.reason, "quarantined")
+        self.assertFalse(store.path.exists())
+        self.assertEqual(quarantine.read_bytes(), b"{")
+        for data in ([], {"unknown": True}, {"direct_source": ""}, {"snapshot": 1},
+                     {"direct_source": None, "direct_watermarks": {"invalid": 1}}):
+            with self.subTest(data=data):
+                await store.async_save(data)
+                with self.assertRaises(StoreReadError) as error:
+                    await read(store)
+                self.assertEqual(error.exception.reason, "invalid")
+        await store.async_save({"direct_source": "00000000-0000-0000-0000-000000000001"})
+        writes = store.writes
+        self.assertEqual(str((await read(store))[1]), "00000000-0000-0000-0000-000000000001")
+        for returned, side_effect, reason in (
+            (None, None, "indeterminate"),
+            (None, PermissionError, "unavailable"),
+            (None, NotImplementedError, "unavailable"),
+        ):
+            with patch.object(store, "async_load", return_value=returned, side_effect=side_effect):
+                with self.assertRaises(StoreReadError) as error:
+                    await read(store)
+                self.assertEqual(error.exception.reason, reason)
+        self.assertEqual(store.writes, writes)
+        self.assertEqual(quarantine.read_bytes(), b"{")
 
 
 class ReceiverTests(unittest.IsolatedAsyncioTestCase):
