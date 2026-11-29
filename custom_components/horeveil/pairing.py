@@ -535,7 +535,7 @@ class PairingRegistry:
             )
             return PairingStatus.ACTIVE
 
-    async def _consume_nonce(self, pairing_id: UUID, nonce: UUID, deadline: int, now: int) -> None:
+    async def _consume_nonce(self, pairing_id: UUID, nonce: UUID, deadline: int, now: int, *, event: bool = False) -> None:
         """Reserve before mutation while holding the registry lock."""
         store = self._replay
         if store is None:
@@ -559,7 +559,9 @@ class PairingRegistry:
         live = {key: value for key, value in items.items() if value >= now}
         if identifier in live:
             raise InvalidPairingCredential("Signature already used")
-        if len(live) >= 4096 or sum(key.startswith(prefix) for key in live) >= 64:
+        # Realtime traffic leaves capacity for the existing signed operations.
+        total_limit, pairing_limit = (3072, 48) if event else (4096, 64)
+        if len(live) >= total_limit or sum(key.startswith(prefix) for key in live) >= pairing_limit:
             raise PairingRateLimited("Signature limit reached")
         live[identifier] = deadline
         next_value = {"server_id": str(self.server_id), "time": now, "nonces": live}
@@ -575,6 +577,7 @@ class PairingRegistry:
     async def async_direct_request(
         self, pairing_id: UUID, secret: bytes, operation: SignedOperation, verify: VerifySignature,
         *, enrollment: Enrollment | None = None, on_active_status: Callable[[], Awaitable[None]] | None = None,
+        on_signed_status: Callable[[], Awaitable[None]] | None = None,
     ) -> PairingStatus:
         """Bind enrollment, signed confirmation and revocation under one lock."""
         if (len(secret) != 32 or operation not in {"enroll", "status", "activate", "cancel"}
@@ -591,6 +594,8 @@ class PairingRegistry:
                 await self._consume_nonce(pairing_id, *verify(active.public_key, active.origin, server_id))
                 if on_active_status is not None:
                     await _persist(on_active_status)
+                if operation == "status" and on_signed_status is not None:
+                    await on_signed_status()
                 return PairingStatus.ACTIVE
             if on_active_status is not None:
                 raise InvalidPairingCredential("Pairing unavailable")
@@ -731,9 +736,22 @@ class PairingRegistry:
                 if not await purge(pairing_id):
                     raise PairingError("Calendar storage unavailable")
 
-    async def async_publish_calendar[T](
+    async def async_update_event_access(
+        self, pairing_id: UUID | None, update: Callable[[], Awaitable[None]],
+    ) -> None:
+        """Order administrator event grants and cleanup with signed publication."""
+        async with self._lock:
+            _ = self.server_id
+            if pairing_id is not None:
+                association = self._associations.get(pairing_id)
+                if (association is None or association.state is not AssociationState.ACTIVE
+                        or association.public_key is None):
+                    raise InvalidPairingCredential("Pairing unavailable")
+            await _persist(update)
+
+    async def async_publish_direct[T](
         self, pairing_id: UUID, secret: bytes, verify: VerifySignature,
-        publish: Callable[[Association], Awaitable[T]],
+        publish: Callable[[Association], Awaitable[T]], *, event: bool = False,
     ) -> T:
         """Keep authorization, replay reservation and persistence ordered with revocation."""
         async with self._lock:
@@ -743,8 +761,11 @@ class PairingRegistry:
                     or association.public_key is None or association.credential_digest is None
                     or not compare_digest(association.credential_digest, sha256(secret).digest())):
                 raise InvalidPairingCredential("Pairing unavailable")
-            await self._consume_nonce(pairing_id, *verify(association.public_key, association.origin, server_id))
+            await self._consume_nonce(pairing_id, *verify(association.public_key, association.origin, server_id), event=event)
             return await publish(association)
+
+    # Existing calendar callers use the same signed publication gate.
+    async_publish_calendar = async_publish_direct
 
     async def async_revoke(
         self, pairing_id: UUID, *, purge: Callable[[UUID], Awaitable[None]] | None = None,

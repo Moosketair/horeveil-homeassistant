@@ -8,6 +8,27 @@
     }
   },
   "entity": {
+    "event": {
+      "realtime": {
+        "name": "Horéveil events ({receiver})",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "alarm_started": "Alarm started",
+              "alarm_progressive_started": "Progressive alarm started",
+              "alarm_dismissed": "Alarm dismissed",
+              "alarm_snoozed": "Alarm snoozed",
+              "alarm_reminder": "Alarm reminder",
+              "alarm_skipped": "Alarm skipped",
+              "nap_started": "Nap started",
+              "nap_finished": "Nap timer finished",
+              "nap_cancelled": "Nap cancelled",
+              "mode_changed": "Mode changed"
+            }
+          }
+        }
+      }
+    },
     "sensor": {
       "next_alarm": {"name": "Next alarm"},
       "upcoming_alarms": {"name": "Upcoming alarm count"},

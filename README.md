@@ -4,12 +4,16 @@ Horéveil reçoit les instantanés `calendar_snapshot` v1 de l’application And
 
 La version **0.4.0** requiert **Home Assistant 2026.10.0** ou ultérieur. Elle ajoute la synchronisation automatique du calendrier par association HTTPS signée et le choix des réveils à partager. Le panneau natif Horéveil permet d’identifier et de renommer les téléphones, de choisir une source par entrée et de révoquer une association. Le webhook local historique reste disponible.
 
-[Notes de version, compatibilité Android et limitations connues](docs/SYNCHRONISATION_DIRECTE_3C4C4.md#notes-de-version-040).
+**0.5.0-beta.1** ajoute dix événements en temps réel sur Home Assistant **2026.10.0** ou ultérieur, avec un APK Android compatible. Le partage est désactivé par défaut et indépendant du calendrier. [Notes de la préversion](docs/RELEASE_0.5.0-beta.1.md) · [Installer et activer la préversion](docs/GUIDE_EVENEMENTS_TEMPS_REEL.md)
+
+[Notes de la stable 0.4.0](docs/SYNCHRONISATION_DIRECTE_3C4C4.md#notes-de-version-040).
 
 Ce dépôt est distribué sous [licence MIT](LICENSE).
 
 <!-- ha-marketplace:exclude-start -->
 ## Installation
+
+Le parcours ci-dessous installe la stable **0.4.0**. Pour choisir explicitement la bêta, suivez le [guide de la préversion](docs/GUIDE_EVENEMENTS_TEMPS_REEL.md#installer-la-préversion).
 
 Si Horéveil est déjà installé, sauvegardez Home Assistant et relevez les identifiants de son calendrier et de ses quatre capteurs. Gardez l’entrée existante et mettez à jour avec le même canal d’installation. Après redémarrage, vérifiez les cinq entités et la réception depuis votre source actuelle. Un instantané encore frais reste visible sans nouvel envoi. Les configurations webhook existantes conservent leur source et leurs identifiants.
 
@@ -99,7 +103,7 @@ Le titre reprend le nom de l’alarme ou **Réveil Horéveil** si le nom ou le c
 
 Les deux premiers capteurs sont indisponibles si le snapshot manque ou a expiré. Ils évoluent à chaque révision acceptée, au passage d’un début de sonnerie prévu et à l’expiration. Le mode est le rattachement de l’alarme dans le catalogue Android. Le capteur de réception conserve sa valeur lors d’un doublon ou d’un échec de persistance.
 
-Les [événements de sonnerie et de commandes réelles](docs/EVENEMENTS_TEMPS_REEL.md) font l’objet d’une proposition distincte.
+La préversion expose une entité native d’événements par entrée Horéveil. L’éditeur graphique permet par exemple d’allumer une lumière sur **Arrêt volontaire**. [Guide des événements](docs/GUIDE_EVENEMENTS_TEMPS_REEL.md) · [Contrat signé v1](docs/EVENEMENTS_TEMPS_REEL.md)
 
 ### Recette sur Home Assistant
 

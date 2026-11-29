@@ -13,7 +13,7 @@ from .receiver import SnapshotReceiver, calendar_store
 
 type HoreveilConfigEntry = ConfigEntry[SnapshotReceiver]
 
-PLATFORMS = (Platform.CALENDAR, Platform.SENSOR)
+PLATFORMS = (Platform.CALENDAR, Platform.EVENT, Platform.SENSOR)
 CONFIG_SCHEMA = probatio.Schema({probatio.Optional(DOMAIN): probatio.Any(None, dict)}, extra=probatio.ALLOW_EXTRA)
 
 
@@ -83,3 +83,5 @@ async def async_unload_entry(hass: HomeAssistant, entry: HoreveilConfigEntry) ->
 async def async_remove_entry(hass: HomeAssistant, entry: HoreveilConfigEntry) -> None:
     """Remove private snapshot storage along with the receiver entry."""
     await calendar_store(hass, entry.entry_id).async_remove()
+    if (runtime := getattr(hass, "data", {}).get(PAIRING_RUNTIME)) is not None and runtime.universal:
+        await runtime.async_remove_event_destination(entry.entry_id)

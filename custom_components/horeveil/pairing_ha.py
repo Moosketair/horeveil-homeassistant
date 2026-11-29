@@ -33,6 +33,7 @@ from .pairing_http import PairingHttp
 from .pairing_native import NativePairingIngress
 from .phone_metadata import PhoneMetadataStore
 from .receiver import async_load_calendar_store, calendar_store
+from .realtime_receiver import RealtimeReceiver
 from .pairing_proxy import PAIRING_BASE, FINGERPRINT, PairingProxy, build_proxy_tls, direct_tls, pinned_certificate
 
 _LOGGER = logging.getLogger(__name__)
@@ -98,6 +99,7 @@ class _PairingRuntime:
         self.proxy = proxy
         self.http = PairingHttp(registry, local_source=self.local_source, origin=self.origin)
         self.universal = False
+        self.events: RealtimeReceiver | None = None
         self.labels: Store[dict[str, str]] = Store(
             hass, 1, f"{DOMAIN}.pairing_labels", private=True, atomic_writes=True,
         )
@@ -168,6 +170,12 @@ class _PairingRuntime:
                     await self.async_save_labels(labels, previous)
         except (HomeAssistantError, OSError, ValueError):
             _LOGGER.warning("Horéveil could not clean up stored phone labels")
+
+    async def async_remove_event_destination(self, entry_id: str) -> None:
+        try:
+            await self.registry.async_update_event_access(None, lambda: self.events.async_remove(entry_id=entry_id))
+        except (HomeAssistantError, OSError, ValueError):
+            _LOGGER.warning("Horéveil could not clean up an event destination")
 
 
 def _configured_https_origin(hass: HomeAssistant) -> str | None:
@@ -452,6 +460,15 @@ async def _info(hass, connection, msg) -> None:
         result["https_origins"] = origins = _https_origins(hass)
         result["suggested_origin"] = origins[0] if origins else None
         result["calendar_phones"] = [str(pairing_id) for pairing_id in signed]
+        try:
+            grants = await operation.test.events.async_public_grants()
+        except (HomeAssistantError, OSError):
+            result["event_grants"] = None
+        else:
+            result["event_grants"] = {str(phone): grants[str(phone)] for phone in signed if str(phone) in grants}
+        result["event_entries"] = [
+            {"entry_id": entry.entry_id, "title": entry.title} for entry in hass.config_entries.async_entries(DOMAIN)
+        ]
         owners = await _calendar_owners(hass)
         calendars = result["calendars"] = []
         receivers = hass.data.get(CALENDAR_RECEIVERS, {})
@@ -549,6 +566,31 @@ async def _calendar_source(hass, connection, msg) -> None:
         operation.error("calendar_source_unavailable")
 
 
+@websocket_api.websocket_command({
+    "type": f"{_WS}/event_access", "pairing_id": str, "entry_id": probatio.Any(None, str),
+    "allow_late": bool, "confirmed": bool,
+})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def _event_access(hass, connection, msg) -> None:
+    operation = _AdminOperation(hass, connection, msg)
+    if not operation.authorized:
+        return
+    if operation.test.events is None or msg["confirmed"] is not True:
+        operation.error("event_access_unavailable")
+        return
+    try:
+        pairing_id = _uuid(msg["pairing_id"])
+        await operation.test.registry.async_update_event_access(pairing_id, lambda: operation.test.events.async_configure(
+            pairing_id, msg["entry_id"], msg["allow_late"],
+        ))
+        operation.result({"state": "updated"})
+    except (HomeAssistantError, OSError):
+        operation.error("storage_outcome_unknown")
+    except ValueError:
+        operation.error("event_access_unavailable")
+
+
 @websocket_api.websocket_command({"type": f"{_WS}/revoke", "pairing_id": str, "confirmed": bool})
 @websocket_api.require_admin
 @websocket_api.async_response
@@ -568,6 +610,11 @@ async def _revoke(hass, connection, msg) -> None:
                     raise PairingError("Calendar storage unavailable")
             finally:
                 await operation.test.phone_metadata.async_remove((pairing_id,))
+                if operation.test.events is not None:
+                    try:
+                        await operation.test.events.async_remove((pairing_id,))
+                    except (HomeAssistantError, OSError):
+                        _LOGGER.warning("Horéveil could not clean up a revoked event grant")
 
         pairing_id = _uuid(msg.get("pairing_id"))
 
@@ -672,7 +719,8 @@ async def async_setup_local_pairing(
         from .pairing_signed import DIRECT_BASE, SignedPairingHttp
 
         test.universal = True
-        test.http = SignedPairingHttp(registry, test.phone_metadata)
+        test.events = RealtimeReceiver(hass)
+        test.http = SignedPairingHttp(registry, test.phone_metadata, test.events)
 
         class DirectView(_PairView):
             def __init__(self, operation):
@@ -684,6 +732,8 @@ async def async_setup_local_pairing(
             async def post(self, request):
                 if self.operation == "claim":
                     return await test.http.claim(request)
+                if self.operation == "events":
+                    return await test.http.events(request, hass)
                 if self.operation == "calendar":
                     async def find_receiver(pairing_id):
                         owners = await _calendar_owners(hass)
@@ -698,7 +748,7 @@ async def async_setup_local_pairing(
                     return await test.http.calendar(request, hass, find_receiver)
                 return await test.http.signed(request, self.operation)
 
-        for operation in ("claim", "enroll", "status", "activate", "cancel", "calendar"):
+        for operation in ("claim", "enroll", "status", "activate", "cancel", "calendar", "events"):
             server.register_view(DirectView(operation))
     if local_test or test.native is not None:
         for view in (_ClaimView, _StatusView, _ActivateView):
@@ -707,6 +757,7 @@ async def async_setup_local_pairing(
         websocket_api.async_register_command(hass, command)
     if universal:
         websocket_api.async_register_command(hass, _calendar_source)
+        websocket_api.async_register_command(hass, _event_access)
     if proxy is not None:
         websocket_api.async_register_command(hass, _direct_access)
     hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, test.stop)
@@ -716,6 +767,10 @@ async def async_setup_local_pairing(
             await registry.async_clean_revoked(test.phone_metadata.async_remove)
         except PairingError:
             _LOGGER.warning("Horéveil could not verify revoked phones for cleanup")
+        try:
+            await registry.async_clean_revoked(test.events.async_remove)
+        except (HomeAssistantError, OSError, PairingError):
+            _LOGGER.warning("Horéveil could not verify revoked event grants for cleanup")
     async with test.labels_lock:
         await test.async_prune_labels()
     if "frontend" in hass.config.components:

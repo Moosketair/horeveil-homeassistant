@@ -360,6 +360,28 @@ class SignedPairingTests(unittest.IsolatedAsyncioTestCase):
         self.monotonic += 301
         await self.send("enroll", self.prepare("enroll", reply, self.enroll_body(data, reply)), 401)
 
+    async def test_event_replay_quota_reserves_capacity_for_calendar_and_status(self):
+        _, reply = await self.activate_calendar_phone()
+        pairing_id = UUID(reply["pairing_id"])
+        now = int(datetime.now(UTC).timestamp())
+        store = self.registry._replay
+        saved = await store.async_load()
+        nonces = saved["nonces"]
+        for _ in range(48 - len(nonces)):
+            nonces[f"{pairing_id}/{uuid4()}"] = now + 60
+        await store.async_save(saved)
+
+        def verify(*_):
+            return uuid4(), now + 60, now
+
+        async def publish(_):
+            return "published"
+
+        with self.assertRaises(pairing_module.PairingRateLimited):
+            await self.registry.async_publish_direct(pairing_id, self.secret, verify, publish, event=True)
+        self.assertEqual(await self.registry.async_publish_calendar(pairing_id, self.secret, verify, publish), "published")
+        self.assertEqual((await self.send("status", self.prepare("status", reply, {}), 200))["state"], "active")
+
     async def test_full_registry_does_not_evict_live_nonces_and_missing_state_fails_closed(self):
         invitation, data, reply = await self.reserve()
         await self.send("enroll", self.prepare("enroll", reply, self.enroll_body(data, reply)), 200)

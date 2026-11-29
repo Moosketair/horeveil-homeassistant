@@ -21,10 +21,11 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 
+from realtime_fixture import synthetic_event
 from test_pairing_protocol import comparison_code
 from test_pairing_signed import signed_headers
 from test_receiver import (
-    DiskStore, EXAMPLE, RELAY_HEADER, RELAY_TOKEN, WEBHOOK_ID, async_setup_entry, async_unload_entry,
+    DiskStore, EVENT_RECEIVERS, EXAMPLE, RELAY_HEADER, RELAY_TOKEN, WEBHOOK_ID, async_setup_entry, async_unload_entry,
     current_request, is_cloud_request, pairing_ha_module, pairing_module, pairing_signed_module,
     receiver_module, setup_domain,
 )
@@ -201,13 +202,15 @@ class NativePairingTests(unittest.IsolatedAsyncioTestCase):
         hass.async_create_task = asyncio.create_task
         hass.config_entries = SimpleNamespace(
             async_entries=lambda _: entries, async_forward_entry_setups=platforms, async_unload_platforms=platforms,
+            async_get_entry=lambda key: next((entry for entry in entries if entry.entry_id == key), None),
         )
         for entry in entries:
             await async_setup_entry(hass, entry)
 
     @staticmethod
     def calendar_entry(name):
-        return SimpleNamespace(entry_id=name, title=name, data={WEBHOOK_ID: uuid4().hex, RELAY_TOKEN: "recette"})
+        return SimpleNamespace(entry_id=name, title=name, domain="horeveil",
+                               data={WEBHOOK_ID: uuid4().hex, RELAY_TOKEN: "recette"})
 
     async def signed_phone(self):
         registry = self.hass.data["horeveil.local_pairing_test"].registry
@@ -435,10 +438,11 @@ class NativePairingTests(unittest.IsolatedAsyncioTestCase):
         await setup_domain(hass, {})
         self.assertIn("/api/horeveil/direct/v1/enroll", hass.views)
         self.assertIn("/api/horeveil/direct/v1/calendar", hass.views)
+        self.assertIn("/api/horeveil/direct/v1/events", hass.views)
         self.assertNotIn(f"{_BASE}/claim", hass.views)
         self.assertEqual(
             set(hass.ws_commands), {f"horeveil/pairing_test/{command}" for command in (
-                "invite", "status", "approve", "cancel", "info", "rename", "revoke", "calendar_source",
+                "invite", "status", "approve", "cancel", "info", "rename", "revoke", "calendar_source", "event_access",
             )},
         )
         self.assertTrue(hass.panels["horeveil-association"]["require_admin"])
@@ -477,6 +481,73 @@ class NativePairingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.ws("invite", origin=_ORIGIN))["error"], "unauthorized")
         self.cloud = False
         self.assertEqual((await self.client.get(url)).status, 401)
+
+    async def test_signed_events_are_independent_and_ordered_with_revocation(self):
+        await self.start(universal=True)
+        entry = self.calendar_entry("reception")
+        await self.setup_calendars([entry])
+        phone = await self.signed_phone()
+        runtime = self.hass.data["horeveil.local_pairing_test"]
+        published = []
+        self.hass.data[EVENT_RECEIVERS] = {entry.entry_id: lambda event, delivery: published.append(event.event_id)}
+
+        def url(operation):
+            return self.server.make_url(f"/api/horeveil/direct/v1/{operation}")
+
+        def sign(operation, payload):
+            body = json.dumps(payload).encode()
+            headers = signed_headers(phone.key, _ORIGIN, operation, str(phone.id), phone.server_id, phone.secret, body)
+            return {"data": body, "headers": headers}
+
+        async def send(payload, status, result):
+            async with self.client.post(url("events"), **sign("events", payload)) as response:
+                self.assertEqual(response.status, status)
+                self.assertIn(result, (await response.json()).values())
+
+        async with self.client.post(url("status"), **sign("status", {})) as status:
+            self.assertEqual(status.headers["Horeveil-Events"], "1")
+            self.assertEqual(status.headers["Horeveil-Events-Access"], "disabled")
+        body = synthetic_event(phone.installation, str(uuid4()), 1, datetime.now(UTC))
+        self.assertEqual(await self.select_source(entry, phone), {"result": {"state": "selected"}})
+        await send(body, 403, "events_not_authorized")
+        self.assertEqual(await self.select_source(entry), {"result": {"state": "selected"}})
+        fields = {"entry_id": entry.entry_id, "pairing_id": str(phone.id), "allow_late": False}
+        self.user = SimpleNamespace(id="other", is_active=True, is_admin=False)
+        self.assertEqual(await self.ws("event_access", **fields, confirmed=True), {"error": "unauthorized"})
+        self.user = self.admin
+        self.assertEqual(await self.ws("event_access", **fields, confirmed=False), {"error": "event_access_unavailable"})
+        self.assertEqual(await self.ws("event_access", **(fields | {"pairing_id": str(uuid4())}), confirmed=True),
+                         {"error": "event_access_unavailable"})
+        self.assertEqual(await self.ws("event_access", **fields, confirmed=True), {"result": {"state": "updated"}})
+        async with self.client.post(url("status"), **sign("status", {})) as status:
+            self.assertEqual(status.headers["Horeveil-Events-Access"], "enabled")
+            body["stream_id"] = status.headers["Horeveil-Event-Stream-Id"]
+        self.assertIsNone(entry.runtime_data.direct_source)
+        await send(body | {"installation_id": str(uuid4())}, 403, "installation_mismatch")
+        await send(body | {"event_type": "alarm_timeout"}, 400, "invalid_event")
+        signed = sign("events", body)
+        async with self.client.post(url("events"), headers=signed["headers"], data=signed["data"] + b" ") as bad:
+            self.assertEqual(bad.status, 401)
+
+        entered, release = asyncio.Event(), asyncio.Event()
+        save = runtime.events._store.async_save
+
+        async def held(grants):
+            entered.set()
+            await release.wait()
+            await save(grants)
+
+        with patch.object(runtime.events._store, "async_save", held):
+            publication = asyncio.create_task(send(body, 200, "accepted"))
+            await asyncio.wait_for(entered.wait(), timeout=3)
+            revoke = asyncio.create_task(runtime.registry.async_revoke(phone.id))
+            await asyncio.sleep(0)
+            self.assertFalse(revoke.done())
+            release.set()
+            await publication
+            self.assertTrue(await revoke)
+        await send(body | {"sequence": 2, "event_id": str(uuid4())}, 401, "invalid_credential")
+        self.assertEqual(published, [body["event_id"]])
 
     async def test_rename_rejects_http_in_the_standard_setup(self):
         hass = self.new_ha()

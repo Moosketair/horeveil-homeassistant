@@ -109,7 +109,7 @@ class ConfigEntries:
         self.hass = hass
 
     async def async_forward_entry_setups(self, entry, platforms):
-        assert platforms == ("calendar", "sensor")
+        assert platforms == ("calendar", "event", "sensor")
         entities = []
         await setup_calendar(self.hass, entry, entities.extend)
         self.calendar = entities[0]
@@ -121,7 +121,7 @@ class ConfigEntries:
             entity.async_write_ha_state()
 
     async def async_unload_platforms(self, entry, platforms):
-        assert platforms == ("calendar", "sensor")
+        assert platforms == ("calendar", "event", "sensor")
         for entity in (self.calendar, *self.sensors.values()):
             for callback in entity.remove_callbacks:
                 callback()
@@ -237,7 +237,7 @@ with patch.dict(
             SensorDeviceClass=SimpleNamespace(TIMESTAMP="timestamp", ENUM="enum"),
         ),
         "homeassistant.const": fake_module(
-            "homeassistant.const", Platform=SimpleNamespace(CALENDAR="calendar", SENSOR="sensor"),
+            "homeassistant.const", Platform=SimpleNamespace(CALENDAR="calendar", EVENT="event", SENSOR="sensor"),
             EVENT_HOMEASSISTANT_STOP="homeassistant_stop",
         ),
         "homeassistant.core": fake_module(
@@ -271,13 +271,15 @@ with patch.dict(
     from custom_components.horeveil import async_remove_entry, async_setup_entry, async_unload_entry
     from custom_components.horeveil.calendar import async_setup_entry as setup_calendar
     from custom_components.horeveil.config_flow import HoreveilConfigFlow
-    from custom_components.horeveil.const import RELAY_HEADER, RELAY_TOKEN, WEBHOOK_ID
+    from custom_components.horeveil.const import DOMAIN, EVENT_RECEIVERS, RELAY_HEADER, RELAY_TOKEN, WEBHOOK_ID
     from custom_components.horeveil import pairing as pairing_module
     from custom_components.horeveil import pairing_http as pairing_http_module
     from custom_components.horeveil import pairing_ha as pairing_ha_module
     from custom_components.horeveil import pairing_signed as pairing_signed_module
     from custom_components.horeveil import async_setup as setup_domain
     from custom_components.horeveil import receiver as receiver_module
+    from custom_components.horeveil.realtime import EVENT_TYPES, MAX_SEQUENCE, parse_event
+    from custom_components.horeveil.realtime_receiver import RealtimeReceiver
     from custom_components.horeveil.storage import StoreReadError
     from custom_components.horeveil.sensor import async_setup_entry as setup_sensors
     from custom_components.horeveil.snapshot import MAX_BYTES

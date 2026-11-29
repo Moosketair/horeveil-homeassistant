@@ -8,6 +8,27 @@
     }
   },
   "entity": {
+    "event": {
+      "realtime": {
+        "name": "Événements Horéveil ({receiver})",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "alarm_started": "Début de sonnerie",
+              "alarm_progressive_started": "Début de sonnerie progressive",
+              "alarm_dismissed": "Arrêt volontaire",
+              "alarm_snoozed": "Report de sonnerie",
+              "alarm_reminder": "Rappel de réveil",
+              "alarm_skipped": "Réveil sauté",
+              "nap_started": "Début de sieste",
+              "nap_finished": "Fin du temps de sieste",
+              "nap_cancelled": "Sieste annulée",
+              "mode_changed": "Changement de mode"
+            }
+          }
+        }
+      }
+    },
     "sensor": {
       "next_alarm": {"name": "Prochain réveil"},
       "upcoming_alarms": {"name": "Nombre de réveils à venir"},

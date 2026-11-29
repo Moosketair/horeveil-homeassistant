@@ -91,16 +91,17 @@ def _unique_object(pairs: list[tuple[str, object]]) -> dict:
 
 
 async def _read_json(
-    request: web.Request, fields: set[str], *, alternative_fields: set[str] | None = None,
+    request: web.Request, fields: set[str] | None, *, alternative_fields: set[str] | None = None,
+    max_body: int = _MAX_BODY,
 ) -> tuple[dict, bytes]:
     if request.content_type != "application/json" or "Content-Encoding" in request.headers:
         raise _InvalidRequest
-    if request.content_length is not None and request.content_length > _MAX_BODY:
+    if request.content_length is not None and request.content_length > max_body:
         raise _BodyTooLarge
     body = bytearray()
     async with asyncio.timeout(5):
-        async for chunk in request.content.iter_chunked(_MAX_BODY + 1):
-            if len(body) + len(chunk) > _MAX_BODY:
+        async for chunk in request.content.iter_chunked(max_body + 1):
+            if len(body) + len(chunk) > max_body:
                 raise _BodyTooLarge
             body.extend(chunk)
     def invalid_constant(_value: str) -> None:
@@ -108,7 +109,7 @@ async def _read_json(
 
     payload = json.loads(body.decode("utf-8"), object_pairs_hook=_unique_object, parse_constant=invalid_constant)
     if not isinstance(payload, dict) or (
-        payload.keys() != fields and (alternative_fields is None or payload.keys() != alternative_fields)
+        fields is not None and payload.keys() != fields and payload.keys() != alternative_fields
     ):
         raise _InvalidRequest
     return payload, bytes(body)

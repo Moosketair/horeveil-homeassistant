@@ -159,7 +159,7 @@ async def exercise_assignment_reload(hass, ws, entry, selection):
     print("Affectation Core : refus du concurrent pendant l’incertitude et le déchargement, puis restauration.", flush=True)
 
 
-async def exercise_signed(hass, client, origin, admin, guest, entry, backend, *, assignment_reload=False):
+async def exercise_signed(hass, client, origin, admin, guest, entry, backend, *, assignment_reload=False, events=False):
     base = origin + "/api/horeveil/direct/v1/"
     alias = ec.generate_private_key(ec.SECP256R1())
     await check_request(client, "POST", base + "status", 401, headers={"X-Horeveil-Relay-Secret": "invalid"})
@@ -194,6 +194,9 @@ async def exercise_signed(hass, client, origin, admin, guest, entry, backend, *,
         activate = prepare("activate", {"confirmed": True})
         assert (await check_request(client, "POST", base + "activate", 200, **activate))["state"] == "active"
         await check_request(client, "POST", base + "activate", 401, **activate)
+        if events:
+            await exercise_events(hass, client, ws, base, backend, entry, pairing_id, claim["installation_id"], prepare)
+            return
         calendar = base + "calendar"
         body = snapshot() | {"installation_id": claim["installation_id"]}
         await check_request(client, "POST", calendar, 401, json=body)
@@ -220,6 +223,32 @@ async def exercise_signed(hass, client, origin, admin, guest, entry, backend, *,
         await check_request(client, "POST", calendar, 401, **prepare("calendar", empty))
         assert entry.runtime_data.current is None
         assert (await _pair(ws, "calendar_source", **(selection | {"pairing_id": None})))["success"]
+
+
+async def exercise_events(hass, client, ws, base, backend, entry, pairing_id, installation, prepare):
+    from homeassistant.helpers import entity_registry
+
+    from realtime_fixture import synthetic_event
+
+    selection = {"entry_id": entry.entry_id, "pairing_id": pairing_id, "allow_late": False, "confirmed": True}
+    assert (await _pair(ws, "event_access", **selection))["success"]
+    async with client.post(base + "status", **prepare("status", {})) as response:
+        assert response.status == 200 and response.headers["Horeveil-Events-Access"] == "enabled"
+        stream = response.headers["Horeveil-Event-Stream-Id"]
+    assert response.headers["Horeveil-Events"] == "1"
+    body = synthetic_event(installation, stream, 1, datetime.now(UTC))
+    route = base + "events"
+    signed = prepare("events", body)
+    if backend.startswith("http:"):
+        await check_request(client, "POST", backend + "/api/horeveil/direct/v1/events", 404, **signed)
+    assert (await check_request(client, "POST", route, 200, **signed))["result"] == "accepted"
+    await check_request(client, "POST", route, 401, **signed)
+    assert (await check_request(client, "POST", route, 200, **prepare("events", body)))["result"] == "duplicate"
+    entity = entity_registry.async_get(hass).async_get_entity_id("event", _DOMAIN, f"{entry.entry_id}_realtime")
+    assert hass.states.get(entity).attributes["event_id"] == body["event_id"]
+    assert (await _pair(ws, "revoke", pairing_id=pairing_id, confirmed=True))["success"]
+    await check_request(client, "POST", route, 401, **prepare("events", body))
+    print("Realtime HTTPS, trusted forwarding, signature, duplicate and revocation verified.", flush=True)
 
 
 async def exercise_android(client, origin, admin, entry, profile, adb, serial):
@@ -336,7 +365,8 @@ async def relay_tcp(reader, writer, nginx_port):
         writer.close()
 
 
-async def run(profile, nginx, stock, through_proxy, signed, adb=None, android_serial=None, *, assignment_reload=False):
+async def run(profile, nginx, stock, through_proxy, signed, adb=None, android_serial=None, *, assignment_reload=False,
+              events=False):
     _certificate_files(profile, nginx=False)
     core_port, proxy_port = _free_port(), _free_port()
     backend = f"{'http' if through_proxy else 'https'}://127.0.0.1:{core_port}"
@@ -401,7 +431,7 @@ http {{ server {{ listen 127.0.0.1:{proxy_port} ssl proxy_protocol;
                                     headers={"X-Forwarded-For": "127.0.0.1", "X-Forwarded-Proto": "https"})
             if signed:
                 await exercise_signed(hass, client, origin, admin, guest, entry, backend,
-                                      assignment_reload=assignment_reload)
+                                      assignment_reload=assignment_reload, events=events)
                 if adb is not None:
                     await exercise_android(client, origin, admin, entry, profile, adb, android_serial)
             else:
@@ -432,12 +462,15 @@ if __name__ == "__main__":
     parser.add_argument("--nginx", type=Path)
     parser.add_argument("--stock-proxy", type=Path)
     parser.add_argument("--signed", action="store_true", help="Exercise the installed signed profile instead of the qualification probe")
+    parser.add_argument("--events", action="store_true", help="Exercise the signed realtime event route")
     parser.add_argument("--assignment-reload", action="store_true", help="Inject a Store read failure and exercise real entry unload/setup")
     parser.add_argument("--adb", type=Path, help="Use the existing app and test APKs on a disposable emulator")
     parser.add_argument("--android-serial")
     args = parser.parse_args()
     if bool(args.nginx) != bool(args.stock_proxy):
         parser.error("--nginx and --stock-proxy are required together")
+    if args.events and (not args.signed or args.assignment_reload or args.adb or args.android_serial):
+        parser.error("--events requires --signed and a synthetic client")
     if args.assignment_reload and (not args.signed or args.nginx or args.adb or args.android_serial):
         parser.error("--assignment-reload requires --signed with direct HTTPS")
     if args.adb or args.android_serial:
@@ -447,4 +480,4 @@ if __name__ == "__main__":
         profile = Path(name)
         copytree(_ROOT / "custom_components" / _DOMAIN, profile / "custom_components" / _DOMAIN)
         asyncio.run(run(profile, args.nginx, args.stock_proxy, bool(args.nginx), args.signed,
-                        args.adb, args.android_serial, assignment_reload=args.assignment_reload))
+                        args.adb, args.android_serial, assignment_reload=args.assignment_reload, events=args.events))

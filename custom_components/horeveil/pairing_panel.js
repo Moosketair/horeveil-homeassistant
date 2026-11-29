@@ -97,6 +97,7 @@ const template = `
           </button>
         </div>
         <p id="empty">Aucun téléphone associé.</p>
+        <p id="events-help" class="muted" hidden>La réception des événements se règle par téléphone, indépendamment du calendrier. Les événements de plus de 30 secondes nécessitent l’option de réception tardive. Au-delà de 2 minutes, ou à l’échéance d’un rappel ou d’un report, ils ne déclenchent aucune automatisation. Le téléphone gère les types et les libellés qu’il partage.</p>
         <ul id="phones" hidden></ul>
       </section>
       <section aria-labelledby="add-title">
@@ -544,6 +545,7 @@ class HoreveilAssociation extends HTMLElement {
     const calendars = info.calendars ?? [];
     const formatter = receiptFormatter(this.#hass.config?.time_zone ?? "UTC");
     const eligible = new Set(info.calendar_phones ?? []);
+    this.#element("events-help").hidden = !(eligible.size && "event_grants" in info);
     const labelsAvailable = info.phone_labels !== null;
     const name = (id) => info.phone_labels?.[id]
       ?? `Téléphone ${id.slice(0, 8)}${labelsAvailable ? "" : " (libellé indisponible)"}`;
@@ -573,6 +575,9 @@ class HoreveilAssociation extends HTMLElement {
       revoke.setAttribute("aria-label", `Révoquer ${name(id)}`);
       actions.append(rename, revoke);
       item.append(title, details, sync, actions);
+      if (eligible.has(id) && "event_grants" in info) {
+        item.append(this.#eventAccess(id, name(id), info.event_entries ?? [], info.event_grants));
+      }
       return item;
     }));
     this.#element("calendar-sources").hidden = !calendars.length;
@@ -647,6 +652,76 @@ class HoreveilAssociation extends HTMLElement {
     this.#element("phones-card").hidden = false;
     this.#notice("");
     return info.phones;
+  }
+
+  #eventAccess(id, phone, entries, grants) {
+    const settings = document.createElement("div");
+    settings.className = "stack";
+    if (grants === null) {
+      settings.textContent = "Réglages des événements indisponibles.";
+      return settings;
+    }
+    const grant = grants[id];
+    const selected = grant?.entry_id ?? "";
+    const destinations = new Map([["", "Désactivée"]]);
+    for (const { entry_id, title } of entries) {
+      const label = entries.some((entry) => entry.entry_id !== entry_id && entry.title === title)
+        ? `${title} · ${entry_id.slice(-8)}` : title;
+      destinations.set(entry_id, label);
+    }
+    if (!destinations.has(selected)) destinations.set(selected, "Entrée supprimée");
+    const label = document.createElement("label");
+    label.className = "field";
+    const select = document.createElement("select");
+    select.setAttribute("aria-label", `Destination des événements pour ${phone}`);
+    for (const [value, title] of destinations) {
+      const option = new Option(title, value);
+      option.disabled = value === selected && title === "Entrée supprimée";
+      select.add(option);
+    }
+    select.value = selected;
+    label.append("Réception des événements · entrée de destination", select);
+
+    const lateLabel = document.createElement("label");
+    lateLabel.className = "check";
+    const late = document.createElement("input");
+    late.type = "checkbox";
+    late.checked = grant?.allow_late ?? false;
+    lateLabel.append(late, "Accepter les événements tardifs");
+    const save = actionButton("Enregistrer la réception", () => {
+      const entry = select.value;
+      const allowLate = Boolean(entry && late.checked);
+      this.#showDialog({
+        title: "Modifier la réception des événements",
+        description: entry
+          ? `Autoriser « ${phone} » à envoyer des événements vers « ${destinations.get(entry)} ». Réception tardive ${allowLate ? "activée" : "désactivée"}.`
+          : `Désactiver la réception des événements de « ${phone} ».`,
+        button: "Confirmer",
+        action: () => this.#mutate("event_access", {
+          pairing_id: id, entry_id: entry || null, allow_late: allowLate, confirmed: true,
+        }, {
+          success: "La réception des événements a été mise à jour",
+          rejected: ["event_access_unavailable"],
+          failure: "Home Assistant a refusé le changement de réception des événements.",
+          unknown: "Le résultat du changement de réception des événements est indéterminé.",
+        }),
+      });
+    });
+    const update = () => {
+      late.disabled = !select.value;
+      if (late.disabled) late.checked = false;
+      save.disabled = select.value === selected && late.checked === (grant?.allow_late ?? false);
+    };
+    select.onchange = () => {
+      late.checked = select.value === selected && (grant?.allow_late ?? false);
+      update();
+    };
+    late.onchange = update;
+    update();
+    const actions = document.createElement("div");
+    actions.append(save);
+    settings.append(label, lateLabel, actions);
+    return settings;
   }
 
   #showDialog({ title, description, button, action, label, destructive = false }) {

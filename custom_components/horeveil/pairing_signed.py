@@ -13,12 +13,15 @@ from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat, load_der_public_key
 from http_message_signatures import HTTPMessageVerifier, HTTPSignatureKeyResolver, InvalidSignature, algorithms
+from homeassistant.exceptions import HomeAssistantError
 
 from .pairing import InvalidPairingCredential, PairingClockSkew, PairingStatus
 from .pairing_http import (
     PairingHttp, _InvalidRequest, _credential, _decode_32, _read_json, _response, _single_header, _uuid,
 )
 from .phone_metadata import MAX_REVISION, PhoneMetadataStore
+from .realtime import MAX_EVENT_BODY, parse_event
+from .realtime_receiver import RealtimeReceiver
 from .receiver import SnapshotRequestError, _reply, async_read_snapshot_body
 
 DIRECT_BASE = "/api/horeveil/direct/v1"
@@ -27,6 +30,9 @@ _FIELDS = {"claim_id", "installation_id", "pairing_id", "server_id", "challenge"
 _METADATA_FIELDS = {"phone_metadata", "calendar_revision"}
 _METADATA_CAPABILITY = "Horeveil-Phone-Metadata"
 _METADATA_RESULT = "Horeveil-Phone-Metadata-Result"
+EVENT_CAPABILITY = "Horeveil-Events"
+EVENT_ACCESS = "Horeveil-Events-Access"
+EVENT_STREAM = "Horeveil-Event-Stream-Id"
 _SPKI = re.compile(r"[A-Za-z0-9_-]{122}", re.ASCII)
 _DIGEST = re.compile(r"sha-256=:[A-Za-z0-9+/]{43}=:", re.ASCII)
 
@@ -90,9 +96,43 @@ def _source(request):
 
 
 class SignedPairingHttp(PairingHttp):
-    def __init__(self, registry, phone_metadata: PhoneMetadataStore):
+    def __init__(self, registry, phone_metadata: PhoneMetadataStore, events: RealtimeReceiver | None = None):
         super().__init__(registry, local_source=_source, direct=True)
         self._phone_metadata = phone_metadata
+        self._events = events
+        self._event_ingress = PairingHttp(registry, local_source=_source, direct=True)
+
+    async def events(self, request: web.Request, hass) -> web.Response:
+        events = self._events
+        if events is None:
+            return _response({"error": "not_found"}, 404)
+
+        async def handler(request):
+            if request.raw_path != f"{DIRECT_BASE}/events":
+                raise _InvalidRequest
+            arrival = events.arrival()
+            pairing_id, secret = _credential(request)
+            payload, body = await _read_json(request, None, max_body=MAX_EVENT_BODY)
+
+            def verify(key, origin, server_id):
+                return _verify(request, body, "events", pairing_id, key, origin, server_id)
+
+            async def publish(association):
+                try:
+                    event = parse_event(payload)
+                except ValueError:
+                    return _response({"result": "invalid_event"}, 400)
+                try:
+                    status, result = await events.async_receive(association, event, arrival)
+                except (HomeAssistantError, OSError):
+                    return _response({"result": "event_storage_unavailable"}, 503)
+                return _response({"result": result}, status)
+
+            return await _finish_publication(
+                hass, self._registry.async_publish_direct(pairing_id, secret, verify, publish, event=True),
+            )
+
+        return await self._event_ingress._run(request, handler)
 
     async def calendar(self, request: web.Request, hass, find_receiver) -> web.Response:
         async def handler(request):
@@ -119,13 +159,7 @@ class SignedPairingHttp(PairingHttp):
                     body, pairing_id, association.installation_id, on_accepted=record,
                 )
 
-            task = hass.async_create_task(self._registry.async_publish_calendar(pairing_id, secret, verify, publish))
-            try:
-                return await asyncio.shield(task)
-            except asyncio.CancelledError:
-                # Let the tracked task finish, and retrieve any failure without logging request data.
-                await asyncio.gather(task, return_exceptions=True)
-                raise
+            return await _finish_publication(hass, self._registry.async_publish_calendar(pairing_id, secret, verify, publish))
 
         return await self._run(request, handler)
 
@@ -141,6 +175,18 @@ class SignedPairingHttp(PairingHttp):
             enrollment = None
             on_active_status = None
             metadata_result = None
+            on_signed_status = None
+            event_access = "unavailable"
+            stream_id = None
+            if operation == "status" and self._events is not None:
+                async def on_signed_status():
+                    nonlocal event_access, stream_id
+                    try:
+                        stream_id = await self._events.async_stream(pairing_id)
+                    except (HomeAssistantError, OSError):
+                        return
+                    event_access = "enabled" if stream_id else "disabled"
+
             if "phone_metadata" in payload:
                 revision = payload["calendar_revision"]
                 if type(revision) is not int or not 0 <= revision <= MAX_REVISION:
@@ -171,6 +217,7 @@ class SignedPairingHttp(PairingHttp):
 
             state = await self._registry.async_direct_request(
                 pairing_id, secret, operation, verify, enrollment=enrollment, on_active_status=on_active_status,
+                **({"on_signed_status": on_signed_status} if on_signed_status else {}),
             )
             response = _response({"pairing_id": str(pairing_id), "server_id": str(self._registry.server_id),
                                   "state": state.value, "profile": "signed-v1"})
@@ -178,6 +225,21 @@ class SignedPairingHttp(PairingHttp):
                 response.headers[_METADATA_CAPABILITY] = "1"
                 if metadata_result is not None:
                     response.headers[_METADATA_RESULT] = metadata_result
+                if self._events is not None:
+                    response.headers[EVENT_CAPABILITY] = "1"
+                    response.headers[EVENT_ACCESS] = event_access
+                    if stream_id is not None:
+                        response.headers[EVENT_STREAM] = stream_id
             return response
 
         return await self._run(request, handler)
+
+
+async def _finish_publication(hass, operation):
+    task = hass.async_create_task(operation)
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        # Finish the tracked transaction without logging request data.
+        await asyncio.gather(task, return_exceptions=True)
+        raise
