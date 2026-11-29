@@ -1,13 +1,15 @@
 {
   "domain": "horeveil",
   "name": "Horéveil",
+  "after_dependencies": ["frontend"],
   "categories": ["productivity_information.calendars_todos"],
   "codeowners": ["@moosketair"],
   "config_flow": true,
-  "dependencies": ["webhook"],
+  "dependencies": ["http", "webhook", "websocket_api"],
   "documentation": "https://github.com/Moosketair/horeveil-homeassistant#readme",
   "integration_type": "service",
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/Moosketair/horeveil-homeassistant/issues",
-  "version": "0.3.0"
+  "requirements": ["http-message-signatures==3.0.0"],
+  "version": "0.4.0"
 }
