@@ -15,6 +15,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat,
 from http_message_signatures import HTTPMessageVerifier, HTTPSignatureKeyResolver, InvalidSignature, algorithms
 from homeassistant.exceptions import HomeAssistantError
 
+from .catalog import MAX_CATALOG_BODY, parse_catalog
 from .pairing import InvalidPairingCredential, PairingClockSkew, PairingStatus
 from .pairing_http import (
     PairingHttp, _InvalidRequest, _credential, _decode_32, _read_json, _response, _single_header, _uuid,
@@ -33,6 +34,8 @@ _METADATA_RESULT = "Horeveil-Phone-Metadata-Result"
 EVENT_CAPABILITY = "Horeveil-Events"
 EVENT_ACCESS = "Horeveil-Events-Access"
 EVENT_STREAM = "Horeveil-Event-Stream-Id"
+CATALOG_CAPABILITY = "Horeveil-Catalog"
+EVENT_EXTENSIONS = "Horeveil-Event-Extensions"
 _SPKI = re.compile(r"[A-Za-z0-9_-]{122}", re.ASCII)
 _DIGEST = re.compile(r"sha-256=:[A-Za-z0-9+/]{43}=:", re.ASCII)
 
@@ -101,6 +104,7 @@ class SignedPairingHttp(PairingHttp):
         self._phone_metadata = phone_metadata
         self._events = events
         self._event_ingress = PairingHttp(registry, local_source=_source, direct=True)
+        self._catalog_ingress = PairingHttp(registry, local_source=_source, direct=True)
 
     async def events(self, request: web.Request, hass) -> web.Response:
         events = self._events
@@ -119,7 +123,7 @@ class SignedPairingHttp(PairingHttp):
 
             async def publish(association):
                 try:
-                    event = parse_event(payload)
+                    event = parse_event(payload, allow_catalog=True)
                 except ValueError:
                     return _response({"result": "invalid_event"}, 400)
                 try:
@@ -133,6 +137,37 @@ class SignedPairingHttp(PairingHttp):
             )
 
         return await self._event_ingress._run(request, handler)
+
+    async def catalog(self, request: web.Request, hass) -> web.Response:
+        events = self._events
+        if events is None:
+            return _response({"error": "not_found"}, 404)
+
+        async def handler(request):
+            if request.raw_path != f"{DIRECT_BASE}/catalog":
+                raise _InvalidRequest
+            pairing_id, secret = _credential(request)
+            payload, body = await _read_json(request, None, max_body=MAX_CATALOG_BODY)
+
+            def verify(key, origin, server_id):
+                return _verify(request, body, "catalog", pairing_id, key, origin, server_id)
+
+            async def publish(association):
+                try:
+                    catalogue = parse_catalog(payload, body)
+                except ValueError:
+                    return _response({"result": "invalid_catalog"}, 400)
+                try:
+                    status, result = await events.async_receive_catalog(association, catalogue, body)
+                except (HomeAssistantError, OSError):
+                    return _response({"result": "catalog_storage_unavailable"}, 503)
+                return _response(result, status)
+
+            return await _finish_publication(
+                hass, self._registry.async_publish_direct(pairing_id, secret, verify, publish, catalog=True),
+            )
+
+        return await self._catalog_ingress._run(request, handler)
 
     async def calendar(self, request: web.Request, hass, find_receiver) -> web.Response:
         async def handler(request):
@@ -178,14 +213,19 @@ class SignedPairingHttp(PairingHttp):
             on_signed_status = None
             event_access = "unavailable"
             stream_id = None
+            catalog_headers = {"Horeveil-Catalog-Status": "unavailable"}
             if operation == "status" and self._events is not None:
                 async def on_signed_status():
-                    nonlocal event_access, stream_id
+                    nonlocal event_access, stream_id, catalog_headers
                     try:
                         stream_id = await self._events.async_stream(pairing_id)
                     except (HomeAssistantError, OSError):
                         return
                     event_access = "enabled" if stream_id else "disabled"
+                    try:
+                        catalog_headers = await self._events.async_catalog_status(pairing_id)
+                    except (HomeAssistantError, OSError):
+                        pass
 
             if "phone_metadata" in payload:
                 revision = payload["calendar_revision"]
@@ -228,6 +268,9 @@ class SignedPairingHttp(PairingHttp):
                 if self._events is not None:
                     response.headers[EVENT_CAPABILITY] = "1"
                     response.headers[EVENT_ACCESS] = event_access
+                    response.headers[CATALOG_CAPABILITY] = "1"
+                    response.headers[EVENT_EXTENSIONS] = "catalog-consent-1, active-mode-1"
+                    response.headers.update(catalog_headers)
                     if stream_id is not None:
                         response.headers[EVENT_STREAM] = stream_id
             return response

@@ -535,7 +535,8 @@ class PairingRegistry:
             )
             return PairingStatus.ACTIVE
 
-    async def _consume_nonce(self, pairing_id: UUID, nonce: UUID, deadline: int, now: int, *, event: bool = False) -> None:
+    async def _consume_nonce(self, pairing_id: UUID, nonce: UUID, deadline: int, now: int, *,
+                             event: bool = False, catalog: bool = False) -> None:
         """Reserve before mutation while holding the registry lock."""
         store = self._replay
         if store is None:
@@ -560,7 +561,7 @@ class PairingRegistry:
         if identifier in live:
             raise InvalidPairingCredential("Signature already used")
         # Realtime traffic leaves capacity for the existing signed operations.
-        total_limit, pairing_limit = (3072, 48) if event else (4096, 64)
+        total_limit, pairing_limit = (2048, 24) if catalog else (3072, 48) if event else (4096, 64)
         if len(live) >= total_limit or sum(key.startswith(prefix) for key in live) >= pairing_limit:
             raise PairingRateLimited("Signature limit reached")
         live[identifier] = deadline
@@ -751,7 +752,7 @@ class PairingRegistry:
 
     async def async_publish_direct[T](
         self, pairing_id: UUID, secret: bytes, verify: VerifySignature,
-        publish: Callable[[Association], Awaitable[T]], *, event: bool = False,
+        publish: Callable[[Association], Awaitable[T]], *, event: bool = False, catalog: bool = False,
     ) -> T:
         """Keep authorization, replay reservation and persistence ordered with revocation."""
         async with self._lock:
@@ -761,7 +762,8 @@ class PairingRegistry:
                     or association.public_key is None or association.credential_digest is None
                     or not compare_digest(association.credential_digest, sha256(secret).digest())):
                 raise InvalidPairingCredential("Pairing unavailable")
-            await self._consume_nonce(pairing_id, *verify(association.public_key, association.origin, server_id), event=event)
+            await self._consume_nonce(pairing_id, *verify(association.public_key, association.origin, server_id),
+                                      event=event, catalog=catalog)
             return await publish(association)
 
     # Existing calendar callers use the same signed publication gate.
@@ -791,6 +793,15 @@ class PairingRegistry:
             await clean(tuple(
                 pairing_id for pairing_id, association in self._associations.items()
                 if association.state is AssociationState.REVOKED
+            ))
+
+    async def async_restore_event_catalogs(self, restore: Callable[[tuple[UUID, ...]], Awaitable[None]]) -> None:
+        """Refresh persisted catalogues from the currently authorized signed associations."""
+        async with self._lock:
+            _ = self.server_id
+            await restore(tuple(
+                pair for pair, association in self._associations.items()
+                if association.state is AssociationState.ACTIVE and association.public_key is not None
             ))
 
     async def async_list_active(self, *, signed_only: bool = False) -> tuple[UUID, ...]:

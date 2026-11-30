@@ -30,13 +30,47 @@
       }
     },
     "sensor": {
-      "next_alarm": {"name": "Next alarm"},
-      "upcoming_alarms": {"name": "Upcoming alarm count"},
-      "calendar_received_at": {"name": "Last calendar receipt"},
+      "next_alarm": {
+        "name": "Next alarm"
+      },
+      "upcoming_alarms": {
+        "name": "Upcoming alarm count"
+      },
+      "calendar_received_at": {
+        "name": "Last calendar receipt"
+      },
       "calendar_freshness": {
         "name": "Calendar freshness",
-        "state": {"fresh": "Fresh", "expired": "Expired", "empty": "Never received"}
+        "state": {
+          "fresh": "Fresh",
+          "expired": "Expired",
+          "empty": "Never received"
+        }
       }
+    }
+  },
+  "device_automation": {
+    "trigger_type": {
+      "alarm_started": "Alarm started",
+      "alarm_progressive_started": "Progressive alarm started",
+      "alarm_dismissed": "Alarm dismissed",
+      "alarm_snoozed": "Alarm snoozed",
+      "alarm_reminder": "Alarm reminder",
+      "alarm_skipped": "Alarm skipped",
+      "nap_started": "Nap started",
+      "nap_finished": "Nap finished",
+      "nap_cancelled": "Nap cancelled",
+      "mode_changed": "Mode changed"
+    },
+    "extra_fields": {
+      "category": "Category",
+      "alarm": "Alarm",
+      "mode": "Active mode",
+      "new_mode": "New mode"
+    },
+    "extra_fields_descriptions": {
+      "category": "Incompatible filters never trigger the rule.",
+      "mode": "Category mode when the Android event occurred."
     }
   }
 }

@@ -8,7 +8,7 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryError
 
-from .const import CALENDAR_RECEIVERS, DOMAIN, PAIRING_RUNTIME, RELAY_TOKEN, WEBHOOK_ID
+from .const import CALENDAR_RECEIVERS, CATALOG_ENTRIES, DOMAIN, EVENT_RECEIVERS, PAIRING_RUNTIME, RELAY_TOKEN, WEBHOOK_ID
 from .receiver import SnapshotReceiver, calendar_store
 
 type HoreveilConfigEntry = ConfigEntry[SnapshotReceiver]
@@ -63,6 +63,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HoreveilConfigEntry) -> 
     except BaseException:
         if data is not None:
             data[CALENDAR_RECEIVERS].pop(entry.entry_id, None)
+            _close_catalog(data, entry.entry_id)
         webhook.async_unregister(hass, entry.data[WEBHOOK_ID])
         await receiver.async_close()
         raise
@@ -71,13 +72,30 @@ async def async_setup_entry(hass: HomeAssistant, entry: HoreveilConfigEntry) -> 
 
 async def async_unload_entry(hass: HomeAssistant, entry: HoreveilConfigEntry) -> bool:
     """Stop accepting requests on the entry."""
-    if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
+    data = getattr(hass, "data", {})
+    receivers = data.get(EVENT_RECEIVERS, {})
+    publish = receivers.pop(entry.entry_id, None)
+    unloaded = False
+    try:
+        if (projection := data.get(CATALOG_ENTRIES, {}).get(entry.entry_id)) is not None:
+            projection.clear_presentation()
+        unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    finally:
+        if not unloaded and publish is not None:
+            receivers[entry.entry_id] = publish
+    if not unloaded:
         return False
     webhook.async_unregister(hass, entry.data[WEBHOOK_ID])
     await entry.runtime_data.async_close()
-    if (data := getattr(hass, "data", None)) is not None:
-        data.get(CALENDAR_RECEIVERS, {}).pop(entry.entry_id, None)
+    data.get(CALENDAR_RECEIVERS, {}).pop(entry.entry_id, None)
+    _close_catalog(data, entry.entry_id)
     return True
+
+
+def _close_catalog(data, entry_id):
+    if (projection := data.get(CATALOG_ENTRIES, {}).pop(entry_id, None)) is not None:
+        projection.close()
+        data.get(EVENT_RECEIVERS, {}).pop(entry_id, None)
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: HoreveilConfigEntry) -> None:

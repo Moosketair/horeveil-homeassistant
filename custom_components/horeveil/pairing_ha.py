@@ -602,19 +602,25 @@ async def _revoke(hass, connection, msg) -> None:
         if msg.get("confirmed") is not True:
             operation.error("confirmation_required")
             return
+        event_cleanup_pending = False
+
         async def purge(pairing_id):
+            nonlocal event_cleanup_pending
             try:
                 receivers = tuple(hass.data.get(CALENDAR_RECEIVERS, {}).values())
                 cleaned = [await receiver.async_select_source(None, forget=pairing_id) for receiver in receivers]
                 if not all(cleaned):
                     raise PairingError("Calendar storage unavailable")
             finally:
-                await operation.test.phone_metadata.async_remove((pairing_id,))
-                if operation.test.events is not None:
-                    try:
-                        await operation.test.events.async_remove((pairing_id,))
-                    except (HomeAssistantError, OSError):
-                        _LOGGER.warning("Horéveil could not clean up a revoked event grant")
+                try:
+                    await operation.test.phone_metadata.async_remove((pairing_id,))
+                finally:
+                    if operation.test.events is not None:
+                        try:
+                            await operation.test.events.async_remove((pairing_id,))
+                        except (HomeAssistantError, OSError):
+                            event_cleanup_pending = True
+                            _LOGGER.warning("Horéveil could not clean up a revoked event grant")
 
         pairing_id = _uuid(msg.get("pairing_id"))
 
@@ -624,7 +630,8 @@ async def _revoke(hass, connection, msg) -> None:
             finally:
                 await operation.test.async_prune_labels()
             if revoked:
-                operation.result({"state": "revoked"})
+                operation.result({"state": "revoked", "event_cleanup_pending": True}
+                                 if event_cleanup_pending else {"state": "revoked"})
             else:
                 operation.error("phone_unavailable")
 
@@ -716,10 +723,11 @@ async def async_setup_local_pairing(
         server.server_port, local_test=bool(local_test), proxy=proxy,
     )
     if universal:
+        from .catalog_devices import retire_catalog_devices
         from .pairing_signed import DIRECT_BASE, SignedPairingHttp
 
         test.universal = True
-        test.events = RealtimeReceiver(hass)
+        test.events = RealtimeReceiver(hass, retire_devices=lambda entry, stream: retire_catalog_devices(hass, entry, stream))
         test.http = SignedPairingHttp(registry, test.phone_metadata, test.events)
 
         class DirectView(_PairView):
@@ -734,6 +742,8 @@ async def async_setup_local_pairing(
                     return await test.http.claim(request)
                 if self.operation == "events":
                     return await test.http.events(request, hass)
+                if self.operation == "catalog":
+                    return await test.http.catalog(request, hass)
                 if self.operation == "calendar":
                     async def find_receiver(pairing_id):
                         owners = await _calendar_owners(hass)
@@ -748,7 +758,7 @@ async def async_setup_local_pairing(
                     return await test.http.calendar(request, hass, find_receiver)
                 return await test.http.signed(request, self.operation)
 
-        for operation in ("claim", "enroll", "status", "activate", "cancel", "calendar", "events"):
+        for operation in ("claim", "enroll", "status", "activate", "cancel", "calendar", "events", "catalog"):
             server.register_view(DirectView(operation))
     if local_test or test.native is not None:
         for view in (_ClaimView, _StatusView, _ActivateView):

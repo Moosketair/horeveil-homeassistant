@@ -11,6 +11,7 @@ EVENT_TYPES = (
     "alarm_started", "alarm_progressive_started", "alarm_dismissed", "alarm_snoozed",
     "alarm_reminder", "alarm_skipped", "nap_started", "nap_finished", "nap_cancelled", "mode_changed",
 )
+ALARM_TYPES = tuple(kind for kind in EVENT_TYPES if kind.startswith("alarm_"))
 MAX_SEQUENCE = 2**63 - 1
 MAX_EVENT_BODY = 4096
 NORMAL_AGE = timedelta(seconds=30)
@@ -69,6 +70,7 @@ class RealtimeEvent:
     audio_start_episode: str | None
     fingerprint: str
     attributes: dict[str, str | int]
+    consent_generation: int | None = None
 
     def delivery(self, arrived: datetime, now: datetime, allow_late: bool) -> str:
         """Classify against the original arrival and the current time."""
@@ -83,7 +85,7 @@ class RealtimeEvent:
         return "normal"
 
 
-def parse_event(payload: dict) -> RealtimeEvent:
+def parse_event(payload: dict, *, allow_catalog: bool = False) -> RealtimeEvent:
     """Validate the exact shape and normalize timestamps for fact comparison."""
     kind = payload.get("event_type")
     if (payload.get("event") != "horeveil_event" or type(payload.get("schema_version")) is not int
@@ -91,6 +93,13 @@ def parse_event(payload: dict) -> RealtimeEvent:
         raise ValueError("Invalid event contract")
     required, optional, origins = _RULES[kind]
     required = required | _ENVELOPE | _COMMON
+    generation = payload.get("consent_generation")
+    if allow_catalog and "consent_generation" in payload:
+        if type(generation) is not int or not 1 <= generation <= MAX_SEQUENCE:
+            raise ValueError("Invalid event consent generation")
+        required |= {"consent_generation"}
+        if kind in ALARM_TYPES:
+            optional |= {"active_mode_id"}
     if not required <= payload.keys() <= required | optional:
         raise ValueError("Invalid event fields")
     sequence = payload["sequence"]
@@ -100,6 +109,10 @@ def parse_event(payload: dict) -> RealtimeEvent:
         raise ValueError("Invalid event sequence or origin")
     for field in _UUID_FIELDS & payload.keys():
         event_uuid(payload[field])
+    if "active_mode_id" in payload:
+        event_uuid(payload["active_mode_id"])
+        if "category_id" not in payload:
+            raise ValueError("Active mode requires a category")
     if "occurrence_id" in payload:
         occurrence = payload["occurrence_id"]
         prefix = payload["alarm_id"] + "/"
@@ -138,10 +151,10 @@ def parse_event(payload: dict) -> RealtimeEvent:
         raise ValueError("Inconsistent event timing")
 
     fingerprint = sha256(json.dumps(canonical, sort_keys=True, ensure_ascii=True).encode("ascii")).hexdigest()
-    attributes = {key: value for key, value in canonical.items() if key not in _ENVELOPE}
+    attributes = {key: value for key, value in canonical.items() if key not in _ENVELOPE and key != "consent_generation"}
     attributes.update(installation_id=payload["installation_id"], event_id=payload["event_id"])
     audio_start_episode = payload["episode_id"] if kind in {"alarm_started", "alarm_progressive_started"} else None
     return RealtimeEvent(
         payload["installation_id"], payload["stream_id"], payload["event_id"], sequence, kind,
-        occurred, deadline, audio_start_episode, fingerprint, attributes,
+        occurred, deadline, audio_start_episode, fingerprint, attributes, generation,
     )

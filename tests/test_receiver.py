@@ -247,6 +247,12 @@ with patch.dict(
             "homeassistant.exceptions", ConfigEntryError=RuntimeError, HomeAssistantError=RuntimeError
         ),
         "homeassistant.helpers": fake_module("homeassistant.helpers"),
+        "homeassistant.helpers.device_registry": fake_module(
+            "homeassistant.helpers.device_registry", async_get=lambda hass: hass,
+            async_entries_for_config_entry=lambda registry, entry: (),
+            async_child_entries_for_config_entry=lambda registry, entry: (),
+        ),
+        "homeassistant.helpers.entity_registry": fake_module("homeassistant.helpers.entity_registry"),
         "homeassistant.helpers.dispatcher": fake_module(
             "homeassistant.helpers.dispatcher", async_dispatcher_connect=connect,
             async_dispatcher_send=send,
@@ -270,6 +276,8 @@ with patch.dict(
 ):
     from custom_components.horeveil import async_remove_entry, async_setup_entry, async_unload_entry
     from custom_components.horeveil.calendar import async_setup_entry as setup_calendar
+    from custom_components.horeveil.catalog import MAX_CATALOG_BODY, MAX_CATALOG_ITEMS, parse_catalog
+    from custom_components.horeveil import catalog_devices as catalog_devices_module
     from custom_components.horeveil.config_flow import HoreveilConfigFlow
     from custom_components.horeveil.const import DOMAIN, EVENT_RECEIVERS, RELAY_HEADER, RELAY_TOKEN, WEBHOOK_ID
     from custom_components.horeveil import pairing as pairing_module

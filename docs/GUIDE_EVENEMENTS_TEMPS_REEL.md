@@ -2,9 +2,9 @@
 
 ## Installer la préversion
 
-Utilisez Home Assistant **2026.10.0 ou ultérieur** et un APK Horéveil Android compatible avec `horeveil_event` v1. Le candidat Android de cette bêta est **2.7.4 build 2**, révision **`3dd969964691`**. Le numéro de version seul ne distingue pas ce candidat.
+Utilisez Home Assistant **2026.10.0 ou ultérieur**. Pour le catalogue, utilisez l’APK Horéveil Android **2.7.4 build 2**, révision **`d28519f3fb74`**, ou une version qui prend en charge `horeveil_catalog` v1. Le numéro de version seul ne distingue pas ce candidat. Un ancien APK compatible avec `horeveil_event` v1 permet d’utiliser l’entité globale sur un flux qui n’a jamais négocié le catalogue.
 
-Une fois la préversion publiée, ouvrez la fiche Horéveil dans HACS. Dans **⋮ → Retélécharger**, ouvrez le choix d’une autre version, puis sélectionnez explicitement **0.5.0-beta.1**. Actualisez les informations du dépôt si la préversion vient d’être publiée. Pour une première installation, ajoutez le [dépôt Horéveil](https://github.com/Moosketair/horeveil-homeassistant) comme dépôt personnalisé de type **Intégration**. [Sélection d’une version dans HACS](https://www.hacs.xyz/docs/use/repositories/dashboard/#downloading-a-specific-version-of-a-repository)
+Une fois la préversion publiée, ouvrez la fiche Horéveil dans HACS. Dans **⋮ → Retélécharger**, ouvrez le choix d’une autre version, puis sélectionnez explicitement **0.5.1-beta.1**. Actualisez les informations du dépôt si la préversion vient d’être publiée. Pour une première installation, ajoutez le dépôt Horéveil comme dépôt personnalisé de type **Intégration**. [Dépôt Horéveil](https://github.com/Moosketair/horeveil-homeassistant) · [Sélection d’une version dans HACS](https://www.hacs.xyz/docs/use/repositories/dashboard/#downloading-a-specific-version-of-a-repository)
 
 Redémarrez Home Assistant. Sur une installation existante, gardez l’entrée et l’association actuelles. Pour une installation manuelle, copiez `custom_components/horeveil` depuis l’archive source de la préversion dans la configuration Home Assistant, puis redémarrez. Pour revenir au canal stable, choisissez **0.4.0** dans HACS ou réinstallez son archive source.
 
@@ -20,7 +20,26 @@ Redémarrez Home Assistant. Sur une installation existante, gardez l’entrée e
 2. Appuyez sur **Actualiser la disponibilité**, puis activez **Partager les événements**. Le partage démarre désactivé sur Android et dans le panneau Home Assistant. Le calendrier a son propre réglage.
 3. Activez les familles souhaitées. **Événements de sonnerie** couvre les débuts, l’arrêt et le report. **Rappels et sauts** reprend la même sélection de catégories et réveils. **Événements de sieste** et **Changements de mode** ont leurs propres réglages, avec une sélection de catégories dédiée aux modes. Choisissez **Inclure les noms** et **Inclure le mode applicable** si vous souhaitez transmettre ces informations.
 
-## Allumer une lumière sur un arrêt volontaire
+## Activer le catalogue dans Android
+
+Dans **Événements en temps réel**, activez explicitement **Synchroniser le catalogue**. Le téléphone synchronise ensuite automatiquement les catégories, les réveils et les modes autorisés, indépendamment du calendrier. Les vrais noms sont facultatifs et les comptes Home Assistant qui peuvent accéder aux choix des déclencheurs peuvent les voir. Quand le partage des noms est désactivé, les menus utilisent des alias stables. Attendez la confirmation de la synchronisation avant de créer des règles ciblées. Un retrait à distance prend effet lorsque Home Assistant l’acquitte.
+
+## Créer un déclencheur d’appareil Horéveil
+
+Dans **Paramètres → Automatisations et scènes**, créez une automatisation, puis suivez **Ajouter un déclencheur → Par type → Appareil → Horéveil**. Choisissez l’appareil de l’entrée Horéveil, un téléphone ou une catégorie. Sélectionnez le type d’événement, renseignez les filtres utiles et ajoutez votre action. Les choix restent indépendants et les filtres se combinent par ET. Une combinaison incompatible reste inactive. Le choix **Tous** laisse le filtre libre. Une catégorie choisie comme appareil est déjà implicite.
+
+| Exemple | Appareil et filtres |
+| --- | --- |
+| Allumer la lumière à l’arrêt volontaire du réveil Bureau | Choisissez la catégorie **Travail**, le type **Arrêt volontaire** et le réveil **Bureau**. |
+| Ouvrir les volets à l’arrêt volontaire de tous les réveils Travail | Choisissez la catégorie **Travail**, le type **Arrêt volontaire**, puis **Tous** pour le réveil et le mode. |
+| Garder une veilleuse allumée en cas de report lorsque Nuit est actif | Choisissez la catégorie concernée, le type **Report**, puis **Nuit** dans **Mode actif**. |
+| Éteindre une lampe au passage vers Nuit | Choisissez la catégorie concernée, le type **Changement de mode**, puis **Nuit** dans **Nouveau mode**. |
+
+Les règles enregistrent les identifiants des éléments. Un renommage actualise les libellés et conserve la règle. Une référence retirée s’affiche comme **Indisponible** et reste inactive, même si un nouvel élément porte le même nom.
+
+## Utiliser l’entité événementielle globale
+
+Le déclencheur natif **Un événement a été reçu** sur **Événements Horéveil** écoute les événements de toute l’entrée selon le type choisi. Le déclencheur d’appareil Horéveil permet de cibler un téléphone ou une catégorie et d’appliquer les filtres du catalogue. Conservez les règles globales existantes si leur périmètre vous convient. Si une même règle combine volontairement plusieurs déclencheurs qui correspondent au même fait, elle peut être exécutée plusieurs fois.
 
 1. Dans Home Assistant, ouvrez **Paramètres → Automatisations et scènes**, puis créez une automatisation.
 2. Ajoutez un déclencheur. Choisissez l’entité **Événements Horéveil** de la destination, puis **Un événement a été reçu**. Dans **Type d’événement**, sélectionnez **Arrêt volontaire**.
@@ -31,4 +50,4 @@ Redémarrez Home Assistant. Sur une installation existante, gardez l’entrée e
 
 Dans les réglages du téléphone associé, cochez **Accepter les événements tardifs**, puis enregistrez et confirmez. L’option démarre décochée. Un événement peut déclencher normalement jusqu’à 30 secondes incluses. Au-delà de 30 secondes et jusqu’à 120 secondes incluses, il peut déclencher si cette option est active. Son attribut `delivery` vaut alors `late`. Après 120 secondes, ou dès la première échéance sonore du rappel ou du report, le fait expire.
 
-Une coupure réseau et les délais de reprise Android ou WorkManager peuvent faire manquer cette fenêtre. Les faits survenus avant le premier déverrouillage après redémarrage restent sur le téléphone. [Limitations connues](RELEASE_0.5.0-beta.1.md#limites-connues)
+Une coupure réseau et les délais de reprise Android ou WorkManager peuvent faire manquer cette fenêtre. Les faits survenus avant le premier déverrouillage après redémarrage restent sur le téléphone. [Limites connues](RELEASE_0.5.1-beta.1.md#limites-connues)

@@ -26,7 +26,7 @@ from test_pairing_protocol import comparison_code
 from test_pairing_signed import signed_headers
 from test_receiver import (
     DiskStore, EVENT_RECEIVERS, EXAMPLE, RELAY_HEADER, RELAY_TOKEN, WEBHOOK_ID, async_setup_entry, async_unload_entry,
-    current_request, is_cloud_request, pairing_ha_module, pairing_module, pairing_signed_module,
+    catalog_devices_module, current_request, is_cloud_request, pairing_ha_module, pairing_module, pairing_signed_module,
     receiver_module, setup_domain,
 )
 
@@ -108,7 +108,8 @@ class NativePairingTests(unittest.IsolatedAsyncioTestCase):
         ))
         self.enterContext(patch.dict(
             "sys.modules", {"custom_components.horeveil.pairing_ha": pairing_ha_module,
-                            "custom_components.horeveil.pairing_signed": pairing_signed_module},
+                            "custom_components.horeveil.pairing_signed": pairing_signed_module,
+                            "custom_components.horeveil.catalog_devices": catalog_devices_module},
         ))
         self.secret = token_bytes(32)
         self.payload = {
@@ -129,7 +130,7 @@ class NativePairingTests(unittest.IsolatedAsyncioTestCase):
         )
         return SimpleNamespace(
             http=http, directory=self.directory,
-            config=SimpleNamespace(path=self.directory.joinpath, components={"frontend"}, external_url=None),
+            config=SimpleNamespace(path=self.directory.joinpath, components={"frontend"}, external_url=None, language="en"),
             data={}, ws_commands={}, views=views, listeners=listeners, panels={},
             bus=SimpleNamespace(async_listen_once=listeners.__setitem__),
         )

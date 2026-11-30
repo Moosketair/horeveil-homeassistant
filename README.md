@@ -4,7 +4,7 @@ Horéveil reçoit les instantanés `calendar_snapshot` v1 de l’application And
 
 La version **0.4.0** requiert **Home Assistant 2026.10.0** ou ultérieur. Elle ajoute la synchronisation automatique du calendrier par association HTTPS signée et le choix des réveils à partager. Le panneau natif Horéveil permet d’identifier et de renommer les téléphones, de choisir une source par entrée et de révoquer une association. Le webhook local historique reste disponible.
 
-**0.5.0-beta.1** ajoute dix événements en temps réel sur Home Assistant **2026.10.0** ou ultérieur, avec un APK Android compatible. Le partage est désactivé par défaut et indépendant du calendrier. [Notes de la préversion](docs/RELEASE_0.5.0-beta.1.md) · [Installer et activer la préversion](docs/GUIDE_EVENEMENTS_TEMPS_REEL.md)
+**0.5.1-beta.1** ajoute la synchronisation automatique du catalogue Android et les déclencheurs d’appareil Horéveil sur Home Assistant **2026.10.0** ou ultérieur. Après activation explicite du catalogue sur un APK compatible, choisissez un téléphone, une catégorie, un réveil ou le mode pertinent dans l’éditeur. Les automatisations sur l’entité événementielle globale restent utilisables. [Notes de la préversion](docs/RELEASE_0.5.1-beta.1.md) · [Installation et exemples](docs/GUIDE_EVENEMENTS_TEMPS_REEL.md)
 
 [Notes de la stable 0.4.0](docs/SYNCHRONISATION_DIRECTE_3C4C4.md#notes-de-version-040).
 
@@ -103,7 +103,9 @@ Le titre reprend le nom de l’alarme ou **Réveil Horéveil** si le nom ou le c
 
 Les deux premiers capteurs sont indisponibles si le snapshot manque ou a expiré. Ils évoluent à chaque révision acceptée, au passage d’un début de sonnerie prévu et à l’expiration. Le mode est le rattachement de l’alarme dans le catalogue Android. Le capteur de réception conserve sa valeur lors d’un doublon ou d’un échec de persistance.
 
-La préversion expose une entité native d’événements par entrée Horéveil. L’éditeur graphique permet par exemple d’allumer une lumière sur **Arrêt volontaire**. [Guide des événements](docs/GUIDE_EVENEMENTS_TEMPS_REEL.md) · [Contrat signé v1](docs/EVENEMENTS_TEMPS_REEL.md)
+## Événements et catalogue de la préversion
+
+La préversion expose une entité globale par entrée Horéveil et une entité événementielle par catégorie partagée. Pour filtrer un arrêt, un report ou un changement de mode, ouvrez **Ajouter un déclencheur → Par type → Appareil → Horéveil**, puis choisissez l’appareil Horéveil, le téléphone ou la catégorie. [Guide des événements](docs/GUIDE_EVENEMENTS_TEMPS_REEL.md) · [Contrat des événements](docs/EVENEMENTS_TEMPS_REEL.md) · [Contrat du catalogue](docs/CATALOGUE_EVENEMENTS_V1.md)
 
 ### Recette sur Home Assistant
 

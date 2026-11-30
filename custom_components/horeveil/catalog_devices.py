@@ -1,0 +1,197 @@
+"""Catalogue-backed device registry projections for one Horéveil entry."""
+
+from homeassistant.core import callback
+from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+
+from .const import DOMAIN
+
+
+def signal(entry_id):
+    return f"{DOMAIN}.accepted.{entry_id}"
+
+
+def device_key(*parts):
+    return DOMAIN, ":".join(parts)
+
+
+def _devices(registry, entry_id):
+    return [*dr.async_child_entries_for_config_entry(registry, entry_id),
+            *dr.async_entries_for_config_entry(registry, entry_id)]
+
+
+def _identity(device):
+    for domain, value in device.identifiers:
+        if domain == DOMAIN and value.startswith(("phone:", "category:")):
+            parts = value.split(":")
+            if len(parts) == (2 if parts[0] == "phone" else 3):
+                return parts
+    return None
+
+
+def _disable(registry, device, name):
+    if device.disabled and device.name == name:
+        return
+    update = (registry.async_update_child_device if isinstance(device, dr.ChildDeviceEntry)
+              else registry.async_update_device)
+    update(device.id, name=name, disabled_by=device.disabled_by or dr.DeviceEntryDisabler.INTEGRATION)
+
+
+@callback
+def retire_catalog_devices(hass, entry_id, stream):
+    """Remove integration-owned labels even while the event platform is unloaded."""
+    registry = dr.async_get(hass)
+    name = "Indisponible" if hass.config.language == "fr" else "Unavailable"
+    entry_ids = (entry_id,) if entry_id is not None else (entry.entry_id for entry in hass.config_entries.async_entries(DOMAIN))
+    for target in entry_ids:
+        for device in _devices(registry, target):
+            identity = _identity(device)
+            if identity is not None and identity[1] == stream:
+                _disable(registry, device, name)
+
+
+class CatalogDevices:
+    def __init__(self, hass, entry, add, global_entity, category_factory):
+        self.hass = hass
+        self.entry = entry
+        self._add = add
+        self._global = global_entity
+        self._category_factory = category_factory
+        self._registry = dr.async_get(hass)
+        self.catalogs = {}
+        self._applied = {}
+        self._entities = {}
+        self._reviving = set()
+        self._closed = False
+        self._registry.async_get_or_create(
+            config_entry_id=entry.entry_id, entry_type=dr.DeviceEntryType.SERVICE,
+            identifiers={device_key("entry", entry.entry_id)}, name=f"Horéveil · {entry.title}",
+        )
+
+    def localized(self, fr, en):
+        return fr if self.hass.config.language == "fr" else en
+
+    def phone_name(self, stream):
+        return f"{self.localized('Téléphone', 'Phone')} {stream[:8]}"
+
+    def item_name(self, kind, item):
+        prefix = {"category": ("Catégorie", "Category"), "alarm": ("Réveil", "Alarm"), "mode": ("Mode", "Mode")}[kind]
+        return item.label or f"{self.localized(*prefix)} {item.id[:8]}"
+
+    def scope(self, device):
+        if device_key("entry", self.entry.entry_id) in device.identifiers:
+            return None, None
+        identity = _identity(device)
+        if identity is None:
+            return None
+        return (identity[1], None) if identity[0] == "phone" else (identity[1], identity[2])
+
+    def prune(self, source=None):
+        """Disable children first so an unavailable parent cannot leave a private name behind."""
+        name = self.localized("Indisponible", "Unavailable")
+        for device in _devices(self._registry, self.entry.entry_id):
+            identity = _identity(device)
+            if identity is None:
+                continue
+            kind, stream, *category = identity
+            if source is not None and stream != source:
+                continue
+            current = self.catalogs.get(stream)
+            if current is None or (kind == "category" and category[0] not in current.categories):
+                _disable(self._registry, device, name)
+
+    @callback
+    def update(self, stream, catalog):
+        if catalog is not None and self._applied.get(stream) == (catalog.digest, catalog.generation):
+            return
+        self._applied.pop(stream, None)
+        current = catalog if catalog is not None and catalog.enabled else None
+        if current is None:
+            self.catalogs.pop(stream, None)
+        else:
+            self.catalogs[stream] = current
+        self._global.forget(stream)
+        for (source, category), entity in self._entities.items():
+            if source == stream:
+                entity.forget(stream)
+                entity.set_available(current is not None and category in current.categories)
+        self.prune(stream)
+        if current is not None:
+            self._register(stream, current)
+        if catalog is not None:
+            self._applied[stream] = catalog.digest, catalog.generation
+
+    def _register(self, stream, catalog):
+        parent = self._registry.async_get_or_create(
+            config_entry_id=self.entry.entry_id, identifiers={device_key("phone", stream)}, name=self.phone_name(stream),
+        )
+        if parent.disabled_by is dr.DeviceEntryDisabler.INTEGRATION:
+            parent = self._registry.async_update_device(parent.id, disabled_by=None)
+        for category in catalog.categories.values():
+            identifiers = {device_key("category", stream, category.id)}
+            device = self._registry.async_get_or_create_child(
+                config_entry_id=self.entry.entry_id, parent_device_id=parent.id, identifiers=identifiers,
+                name=f"{self.item_name('category', category)} · {self.phone_name(stream)}",
+            )
+            key = stream, category.id
+            if device.disabled_by is dr.DeviceEntryDisabler.INTEGRATION and not parent.disabled:
+                device = self._registry.async_update_child_device(device.id, disabled_by=None)
+                if key in self._entities:
+                    self._reviving.add(key)
+            self._ensure_category(key, device)
+
+    def _ensure_category(self, key, device):
+        stream, category = key
+        catalog = self.catalogs.get(stream)
+        if self._closed or key in self._entities or catalog is None or category not in catalog.categories or device.disabled:
+            return
+        unique_id = f"{self.entry.entry_id}/category/{stream}/{category}"
+        registry = er.async_get(self.hass)
+        entity_id = registry.async_get_entity_id("event", DOMAIN, unique_id)
+        if entity_id and (registered := registry.async_get(entity_id)) and registered.disabled:
+            return
+        entity = self._category_factory(unique_id, stream, category, device)
+        self._entities[key] = entity
+
+        @callback
+        def removed():
+            self._entities.pop(key, None)
+            if key in self._reviving:
+                self._reviving.discard(key)
+                self.hass.loop.call_soon(self._retry_category, key, device.id)
+
+        entity.async_on_remove(removed)
+        self._add([entity])
+
+    @callback
+    def _retry_category(self, key, device_id):
+        if (device := self._registry.async_get(device_id)) is not None:
+            self._ensure_category(key, device)
+
+    @callback
+    def publish(self, event, delivery):
+        self._global.async_publish(event, delivery)
+        catalog = self.catalogs.get(event.stream_id)
+        if catalog is not None and event.consent_generation == catalog.generation:
+            category = event.attributes.get("category_id")
+            if (entity := self._entities.get((event.stream_id, category))) is not None:
+                entity.async_publish(event, delivery)
+        async_dispatcher_send(self.hass, signal(self.entry.entry_id), event, delivery)
+
+    def current_generation(self, event):
+        applied = self._applied.get(event.stream_id)
+        return applied is not None and applied[1] == event.consent_generation
+
+    def close(self):
+        self._closed = True
+
+    @callback
+    def clear_presentation(self):
+        self._global.clear_presentation()
+        for entity in self._entities.values():
+            entity.clear_presentation()
+
+    @callback
+    def invalidate(self):
+        for stream in self._applied.keys() | self.catalogs.keys():
+            self.update(stream, None)
