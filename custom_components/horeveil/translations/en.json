@@ -69,7 +69,7 @@
       "new_mode": "New mode"
     },
     "extra_fields_descriptions": {
-      "category": "Incompatible filters never trigger the rule.",
+      "category": "To limit alarm and mode choices, select the category as the device. The lists here are independent, and incompatible filters never trigger the rule.",
       "mode": "Category mode when the Android event occurred."
     }
   }

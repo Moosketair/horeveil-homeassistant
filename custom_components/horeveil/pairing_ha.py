@@ -27,7 +27,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.storage import Store
 
-from .const import CALENDAR_RECEIVERS, DOMAIN, PAIRING_RUNTIME as _RUNTIME_KEY
+from .const import CALENDAR_RECEIVERS, CATALOG_ENTRIES, DOMAIN, PAIRING_RUNTIME as _RUNTIME_KEY
 from .pairing import InvalidPairingCredential, PairingError, PairingRegistry, _persist, validate_origin
 from .pairing_http import PairingHttp
 from .pairing_native import NativePairingIngress
@@ -104,6 +104,7 @@ class _PairingRuntime:
             hass, 1, f"{DOMAIN}.pairing_labels", private=True, atomic_writes=True,
         )
         self.phone_metadata = PhoneMetadataStore(hass)
+        self.catalog_phone_labels: dict[str, str] = {}
         # Label operations take this lock before consulting or revoking in the registry.
         self.labels_lock = Lock()
 
@@ -163,13 +164,21 @@ class _PairingRuntime:
         """Reconcile the display store with the authoritative registry under labels_lock."""
         try:
             previous = await self.async_load_labels()
+            labels = {}
             if previous:
                 active = {str(phone) for phone in await self.registry.async_list_active()}
                 labels = {key: value for key, value in previous.items() if key in active}
                 if labels != previous:
                     await self.async_save_labels(labels, previous)
+            self.refresh_catalog_phone_labels(labels)
         except (HomeAssistantError, OSError, ValueError):
+            self.refresh_catalog_phone_labels({})
             _LOGGER.warning("Horéveil could not clean up stored phone labels")
+
+    def refresh_catalog_phone_labels(self, labels):
+        self.catalog_phone_labels = labels
+        for projection in self.labels.hass.data.get(CATALOG_ENTRIES, {}).values():
+            projection.refresh_names()
 
     async def async_remove_event_destination(self, entry_id: str) -> None:
         try:
@@ -523,6 +532,7 @@ async def _rename(hass, connection, msg) -> None:
                 labels.pop(phone_id, None)
             if labels != previous:
                 await _persist(lambda: operation.test.async_save_labels(labels, previous))
+            operation.test.refresh_catalog_phone_labels(labels)
             operation.result({"state": "renamed"})
     except _StorageOutcomeUnknown:
         operation.error("storage_outcome_unknown")

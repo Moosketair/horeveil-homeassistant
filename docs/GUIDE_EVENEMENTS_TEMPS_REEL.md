@@ -4,7 +4,7 @@
 
 Utilisez Home Assistant **2026.10.0 ou ultérieur**. Pour le catalogue, utilisez l’APK Horéveil Android **2.7.4 build 2**, révision **`d28519f3fb74`**, ou une version qui prend en charge `horeveil_catalog` v1. Le numéro de version seul ne distingue pas ce candidat. Un ancien APK compatible avec `horeveil_event` v1 permet d’utiliser l’entité globale sur un flux qui n’a jamais négocié le catalogue.
 
-Une fois la préversion publiée, ouvrez la fiche Horéveil dans HACS. Dans **⋮ → Retélécharger**, ouvrez le choix d’une autre version, puis sélectionnez explicitement **0.5.1-beta.1**. Actualisez les informations du dépôt si la préversion vient d’être publiée. Pour une première installation, ajoutez le dépôt Horéveil comme dépôt personnalisé de type **Intégration**. [Dépôt Horéveil](https://github.com/Moosketair/horeveil-homeassistant) · [Sélection d’une version dans HACS](https://www.hacs.xyz/docs/use/repositories/dashboard/#downloading-a-specific-version-of-a-repository)
+Une fois la préversion publiée, ouvrez la fiche Horéveil dans HACS. Dans **⋮ → Retélécharger**, ouvrez le choix d’une autre version, puis sélectionnez explicitement **0.5.1-beta.2**. Actualisez les informations du dépôt si la préversion vient d’être publiée. Pour une première installation, ajoutez le dépôt Horéveil comme dépôt personnalisé de type **Intégration**. [Dépôt Horéveil](https://github.com/Moosketair/horeveil-homeassistant) · [Sélection d’une version dans HACS](https://www.hacs.xyz/docs/use/repositories/dashboard/#downloading-a-specific-version-of-a-repository)
 
 Redémarrez Home Assistant. Sur une installation existante, gardez l’entrée et l’association actuelles. Pour une installation manuelle, copiez `custom_components/horeveil` depuis l’archive source de la préversion dans la configuration Home Assistant, puis redémarrez. Pour revenir au canal stable, choisissez **0.4.0** dans HACS ou réinstallez son archive source.
 
@@ -26,7 +26,9 @@ Dans **Événements en temps réel**, activez explicitement **Synchroniser le ca
 
 ## Créer un déclencheur d’appareil Horéveil
 
-Dans **Paramètres → Automatisations et scènes**, créez une automatisation, puis suivez **Ajouter un déclencheur → Par type → Appareil → Horéveil**. Choisissez l’appareil de l’entrée Horéveil, un téléphone ou une catégorie. Sélectionnez le type d’événement, renseignez les filtres utiles et ajoutez votre action. Les choix restent indépendants et les filtres se combinent par ET. Une combinaison incompatible reste inactive. Le choix **Tous** laisse le filtre libre. Une catégorie choisie comme appareil est déjà implicite.
+Dans **Paramètres → Automatisations et scènes**, créez une automatisation, puis suivez **Ajouter un déclencheur → Par type → Appareil → Horéveil**. Choisissez directement l’appareil **Travail** ou **Personnel** pour limiter les menus Réveil et Mode à cette catégorie. Pour couvrir plusieurs catégories ou téléphones, choisissez l’appareil global Horéveil ou un téléphone.
+
+L’éditeur natif recharge les listes lorsque l’appareil ou le type change. Sur l’appareil global et les téléphones, changer le filtre **Catégorie** conserve les autres listes et les valeurs déjà sélectionnées. La nouvelle aide du champ **Catégorie** indique le parcours par l’appareil de catégorie. Les filtres se combinent par ET et une combinaison incompatible reste inactive. Pour la corriger, sélectionnez une valeur compatible ou réglez le filtre devenu inutile sur **Tous**.
 
 | Exemple | Appareil et filtres |
 | --- | --- |
@@ -36,6 +38,12 @@ Dans **Paramètres → Automatisations et scènes**, créez une automatisation, 
 | Éteindre une lampe au passage vers Nuit | Choisissez la catégorie concernée, le type **Changement de mode**, puis **Nuit** dans **Nouveau mode**. |
 
 Les règles enregistrent les identifiants des éléments. Un renommage actualise les libellés et conserve la règle. Une référence retirée s’affiche comme **Indisponible** et reste inactive, même si un nouvel élément porte le même nom.
+
+### Nom du téléphone dans les choix
+
+Le nom personnalisé saisi dans le registre des appareils Home Assistant est prioritaire. Si aucun nom n’y est défini, le libellé du panneau Horéveil apparaît lorsque le catalogue autorise le partage des noms. Un alias stable prend le relais si ce libellé est absent ou si le partage est désactivé. Les noms uniques, comme **Soir**, restent courts. Les homonymes peuvent s’afficher comme **Travail · Mobile Atelier** et **Travail · Mobile Bureau**.
+
+La synchronisation du nom personnalisé configuré dans Android sera étudiée en 0.5.2. L’APK actuel reste compatible.
 
 ## Utiliser l’entité événementielle globale
 

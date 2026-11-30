@@ -220,9 +220,9 @@ class RealtimeReceiver:
     async def _save_catalog(self, key: str, stream: str | None, body: str | None) -> None:
         await self._write_verified(self._catalog_store(key), {"stream_id": stream, "body": body})
 
-    def _project_catalog(self, grant, catalog: Catalog | None) -> None:
+    def _project_catalog(self, grant, catalog: Catalog | None, *, pairing_id=None) -> None:
         if (projection := self._hass.data.get(CATALOG_ENTRIES, {}).get(grant["entry_id"])) is not None:
-            projection.update(grant["stream_id"], catalog)
+            projection.update(grant["stream_id"], catalog, pairing_id)
         elif self._retire_devices is not None:
             self._retire_devices(grant["entry_id"], grant["stream_id"])
 
@@ -289,7 +289,7 @@ class RealtimeReceiver:
             if grant is not None and grant["entry_id"] == entry_id:
                 try:
                     catalog, _ = await self._verified_catalog(key, grant)
-                    self._project_catalog(grant, catalog)
+                    self._project_catalog(grant, catalog, pairing_id=key)
                 except StoreReadError:
                     continue
 
@@ -362,7 +362,7 @@ class RealtimeReceiver:
         except (HomeAssistantError, OSError):
             self._project_catalog(grant, None)
             raise
-        self._project_catalog(grant, catalog)
+        self._project_catalog(grant, catalog, pairing_id=key)
         return HTTPStatus.OK, {"result": result, "revision": catalog.revision,
                                "consent_generation": catalog.generation, "digest": catalog.digest}
 
@@ -518,7 +518,7 @@ class RealtimeReceiver:
         result = delivery()
         if result in {"normal", "late"}:
             if catalog is not None:
-                self._project_catalog(grant, catalog)
+                self._project_catalog(grant, catalog, pairing_id=key)
                 event = replace(event, attributes=catalog.presentation(event.attributes))
             receiver(event, result)
             return HTTPStatus.OK, "accepted_late" if result == "late" else "accepted"

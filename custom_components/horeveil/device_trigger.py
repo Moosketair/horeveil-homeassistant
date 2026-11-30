@@ -1,6 +1,6 @@
 """Native Horéveil automation triggers and catalogue selectors."""
 
-from collections import Counter
+from collections import defaultdict
 
 import probatio
 
@@ -10,7 +10,7 @@ from homeassistant.helpers import device_registry
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.selector import SelectSelector
 
-from .catalog_devices import signal
+from .catalog_devices import label_key, signal, unique_labels
 from .const import CATALOG_ENTRIES, DOMAIN
 from .realtime import ALARM_TYPES, EVENT_TYPES, event_uuid
 
@@ -71,25 +71,41 @@ async def async_get_triggers(hass, device_id):
 
 def _options(projection, field, scope):
     stream, category = scope
-    choices = []
     kind = "mode" if field == "new_mode" else field
+    labels = {}
+    parents = {}
     for source, catalog in projection.catalogs.items():
         if stream is not None and source != stream:
             continue
         for item in getattr(catalog, _COLLECTIONS[field]).values():
             if category is not None and item.category_id != category:
                 continue
-            name = projection.item_name(kind, item)
+            key = source, item.id
+            labels[key] = projection.item_name(kind, item)
             if category is None and item.category_id is not None:
-                name += f" · {projection.item_name('category', catalog.categories[item.category_id])}"
-            if stream is None:
-                name += f" · {projection.phone_name(source)}"
-            choices.append({"value": f"{source}/{item.id}", "label": name})
-    labels = Counter(option["label"] for option in choices)
-    for option in choices:
-        if labels[option["label"]] > 1:
-            option["label"] += f" · {option['value']}"
-    return sorted(choices, key=lambda choice: (choice["label"].casefold(), choice["value"]))
+                parents[key] = projection.item_name("category", catalog.categories[item.category_id])
+
+    def qualify(suffixes):
+        groups = defaultdict(list)
+        for key, label in labels.items():
+            groups[label_key(label)].append(key)
+        for group in groups.values():
+            if len(group) < 2:
+                continue
+            suffix_by_key = {key: suffixes(key) for key in group}
+            if len({label_key(suffix or "") for suffix in suffix_by_key.values()}) < 2:
+                continue
+            for key, suffix in suffix_by_key.items():
+                if suffix:
+                    labels[key] = f"{labels[key]} · {suffix}"
+
+    qualify(parents.get)
+    if stream is None and len(projection.catalogs) > 1:
+        qualify(lambda key: projection.phone_name(key[0]))
+    labels = unique_labels(labels, (projection.localized("Tous", "Any"),
+                                    projection.localized("Indisponible", "Unavailable")))
+    choices = [{"value": "/".join(key), "label": label} for key, label in labels.items()]
+    return sorted(choices, key=lambda choice: (label_key(choice["label"]), choice["value"]))
 
 
 async def async_get_trigger_capabilities(hass, config):

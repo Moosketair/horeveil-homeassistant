@@ -4,7 +4,7 @@ Horéveil reçoit les instantanés `calendar_snapshot` v1 de l’application And
 
 La version **0.4.0** requiert **Home Assistant 2026.10.0** ou ultérieur. Elle ajoute la synchronisation automatique du calendrier par association HTTPS signée et le choix des réveils à partager. Le panneau natif Horéveil permet d’identifier et de renommer les téléphones, de choisir une source par entrée et de révoquer une association. Le webhook local historique reste disponible.
 
-**0.5.1-beta.1** ajoute la synchronisation automatique du catalogue Android et les déclencheurs d’appareil Horéveil sur Home Assistant **2026.10.0** ou ultérieur. Après activation explicite du catalogue sur un APK compatible, choisissez un téléphone, une catégorie, un réveil ou le mode pertinent dans l’éditeur. Les automatisations sur l’entité événementielle globale restent utilisables. [Notes de la préversion](docs/RELEASE_0.5.1-beta.1.md) · [Installation et exemples](docs/GUIDE_EVENEMENTS_TEMPS_REEL.md)
+**0.5.1-beta.2** simplifie les libellés des déclencheurs d’appareil Horéveil sur Home Assistant **2026.10.0** ou ultérieur. Le nom personnalisé dans Home Assistant est pris en compte et les homonymes sont qualifiés lorsque c’est nécessaire. Pour limiter les menus Réveil et Mode, choisissez directement l’appareil de la catégorie. Le formulaire global conserve ses listes indépendantes et affiche une aide pour ce parcours. Les automatisations existantes restent utilisables avec l’APK **2.7.4 build 2**, révision `d28519f3fb74`. [Notes de la préversion](docs/RELEASE_0.5.1-beta.2.md) · [Installation et exemples](docs/GUIDE_EVENEMENTS_TEMPS_REEL.md)
 
 [Notes de la stable 0.4.0](docs/SYNCHRONISATION_DIRECTE_3C4C4.md#notes-de-version-040).
 

@@ -69,7 +69,7 @@
       "new_mode": "Nouveau mode"
     },
     "extra_fields_descriptions": {
-      "category": "Des filtres incompatibles ne déclenchent jamais la règle.",
+      "category": "Pour limiter les choix de réveils et de modes, sélectionnez la catégorie comme appareil. Ici, les menus sont indépendants et des filtres incompatibles ne déclenchent jamais la règle.",
       "mode": "Mode de la catégorie au moment du fait Android."
     }
   }

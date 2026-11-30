@@ -1,10 +1,13 @@
 """Catalogue-backed device registry projections for one Horéveil entry."""
 
+from collections import Counter, defaultdict
+from unicodedata import normalize
+
 from homeassistant.core import callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
-from .const import DOMAIN
+from .const import DOMAIN, PAIRING_RUNTIME
 
 
 def signal(entry_id):
@@ -13,6 +16,33 @@ def signal(entry_id):
 
 def device_key(*parts):
     return DOMAIN, ":".join(parts)
+
+
+def label_key(label):
+    return normalize("NFC", label).casefold()
+
+
+def unique_labels(labels, reserved=()):
+    """Keep plain names where possible, including when a literal resembles a qualifier."""
+    counts = Counter(label_key(label) for label in labels.values())
+    reserved = {label_key(label) for label in reserved}
+    occupied = set(counts) | reserved
+    result = {}
+    for key, label in sorted(labels.items()):
+        plain = label_key(label)
+        if counts[plain] > 1 or plain in reserved:
+            candidate = f"{label} · {key[-1][:8]}"
+            if label_key(candidate) in occupied:
+                identity = "/".join(key)
+                candidate = f"{label} · {identity}"
+                number = 2
+                while label_key(candidate) in occupied:
+                    candidate = f"{label} · {identity} · {number}"
+                    number += 1
+            label = candidate
+            occupied.add(label_key(label))
+        result[key] = label
+    return result
 
 
 def _devices(registry, entry_id):
@@ -59,10 +89,13 @@ class CatalogDevices:
         self._category_factory = category_factory
         self._registry = dr.async_get(hass)
         self.catalogs = {}
+        self._pairings = {}
+        self._phones = {}
         self._applied = {}
         self._entities = {}
         self._reviving = set()
         self._closed = False
+        self._unlisten = hass.bus.async_listen(dr.EVENT_DEVICE_REGISTRY_UPDATED, self._device_updated)
         self._registry.async_get_or_create(
             config_entry_id=entry.entry_id, entry_type=dr.DeviceEntryType.SERVICE,
             identifiers={device_key("entry", entry.entry_id)}, name=f"Horéveil · {entry.title}",
@@ -71,8 +104,52 @@ class CatalogDevices:
     def localized(self, fr, en):
         return fr if self.hass.config.language == "fr" else en
 
-    def phone_name(self, stream):
+    def phone_alias(self, stream):
         return f"{self.localized('Téléphone', 'Phone')} {stream[:8]}"
+
+    def _shared_phone_name(self, stream):
+        runtime = self.hass.data.get(PAIRING_RUNTIME)
+        if runtime is not None and self.catalogs[stream].share_names:
+            label = runtime.catalog_phone_labels.get(self._pairings.get(stream))
+            if isinstance(label, str) and label.strip() and label.isprintable() and len(label) <= 64:
+                return label
+        return self.phone_alias(stream)
+
+    def phone_name(self, stream):
+        device_id = self._phones.get(stream)
+        device = self._registry.async_get(device_id) if device_id else None
+        return (device.name_by_user if device else None) or self._shared_phone_name(stream)
+
+    @callback
+    def _device_updated(self, event):
+        if (event.data.get("device_id") in self._phones.values()
+                and "name_by_user" in event.data.get("changes", {})):
+            self.refresh_names()
+
+    @callback
+    def refresh_names(self):
+        """Qualify only identical category labels across this entry."""
+        if self._closed:
+            return
+        phones = unique_labels({(stream,): self.phone_name(stream) for stream in self.catalogs})
+        categories = {(stream, item.id): self.item_name("category", item)
+                      for stream, catalog in self.catalogs.items() for item in catalog.categories.values()}
+        sources = defaultdict(set)
+        for (stream, _), name in categories.items():
+            sources[label_key(name)].add(stream)
+        names = unique_labels({key: f"{name} · {phones[(key[0],)]}" if len(sources[label_key(name)]) > 1 else name
+                               for key, name in categories.items()})
+        for device in _devices(self._registry, self.entry.entry_id):
+            identity = _identity(device)
+            if identity is None or identity[1] not in self.catalogs:
+                continue
+            kind, stream, *category = identity
+            if kind == "phone":
+                name = self._shared_phone_name(stream) if device.name_by_user else phones[(stream,)]
+                if device.name != name:
+                    self._registry.async_update_device(device.id, name=name)
+            elif (name := names.get((stream, category[0]))) is not None and device.name != name:
+                self._registry.async_update_child_device(device.id, name=name)
 
     def item_name(self, kind, item):
         prefix = {"category": ("Catégorie", "Category"), "alarm": ("Réveil", "Alarm"), "mode": ("Mode", "Mode")}[kind]
@@ -101,15 +178,19 @@ class CatalogDevices:
                 _disable(self._registry, device, name)
 
     @callback
-    def update(self, stream, catalog):
+    def update(self, stream, catalog, pairing_id=None):
         if catalog is not None and self._applied.get(stream) == (catalog.digest, catalog.generation):
             return
         self._applied.pop(stream, None)
         current = catalog if catalog is not None and catalog.enabled else None
         if current is None:
             self.catalogs.pop(stream, None)
+            self._phones.pop(stream, None)
+            self._pairings.pop(stream, None)
         else:
             self.catalogs[stream] = current
+            if pairing_id is not None:
+                self._pairings[stream] = pairing_id
         self._global.forget(stream)
         for (source, category), entity in self._entities.items():
             if source == stream:
@@ -118,20 +199,22 @@ class CatalogDevices:
         self.prune(stream)
         if current is not None:
             self._register(stream, current)
+        self.refresh_names()
         if catalog is not None:
             self._applied[stream] = catalog.digest, catalog.generation
 
     def _register(self, stream, catalog):
         parent = self._registry.async_get_or_create(
-            config_entry_id=self.entry.entry_id, identifiers={device_key("phone", stream)}, name=self.phone_name(stream),
+            config_entry_id=self.entry.entry_id, identifiers={device_key("phone", stream)}, name=self._shared_phone_name(stream),
         )
+        self._phones[stream] = parent.id
         if parent.disabled_by is dr.DeviceEntryDisabler.INTEGRATION:
             parent = self._registry.async_update_device(parent.id, disabled_by=None)
         for category in catalog.categories.values():
             identifiers = {device_key("category", stream, category.id)}
             device = self._registry.async_get_or_create_child(
                 config_entry_id=self.entry.entry_id, parent_device_id=parent.id, identifiers=identifiers,
-                name=f"{self.item_name('category', category)} · {self.phone_name(stream)}",
+                name=self.item_name("category", category),
             )
             key = stream, category.id
             if device.disabled_by is dr.DeviceEntryDisabler.INTEGRATION and not parent.disabled:
@@ -184,6 +267,7 @@ class CatalogDevices:
 
     def close(self):
         self._closed = True
+        self._unlisten()
 
     @callback
     def clear_presentation(self):
