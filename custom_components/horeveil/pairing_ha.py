@@ -754,6 +754,8 @@ async def async_setup_local_pairing(
                     return await test.http.events(request, hass)
                 if self.operation == "catalog":
                     return await test.http.catalog(request, hass)
+                if self.operation == "states":
+                    return await test.http.states(request, hass)
                 if self.operation == "calendar":
                     async def find_receiver(pairing_id):
                         owners = await _calendar_owners(hass)
@@ -768,7 +770,7 @@ async def async_setup_local_pairing(
                     return await test.http.calendar(request, hass, find_receiver)
                 return await test.http.signed(request, self.operation)
 
-        for operation in ("claim", "enroll", "status", "activate", "cancel", "calendar", "events", "catalog"):
+        for operation in ("claim", "enroll", "status", "activate", "cancel", "calendar", "events", "catalog", "states"):
             server.register_view(DirectView(operation))
     if local_test or test.native is not None:
         for view in (_ClaimView, _StatusView, _ActivateView):

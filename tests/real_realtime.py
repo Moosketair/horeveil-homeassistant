@@ -34,7 +34,7 @@ ALIAS = "Recette Horéveil"
 
 
 @asynccontextmanager
-async def core(profile, origin):
+async def core(profile, origin, *, service_descriptions=True):
     hass = HomeAssistant(str(profile))
     loader.async_setup(hass)
     try:
@@ -44,7 +44,8 @@ async def core(profile, origin):
         await hass.async_start()
         await hass.async_block_till_done()
         assert hass.http.server_port == int(origin.rsplit(":", 1)[1])
-        await async_get_all_descriptions(hass)
+        if service_descriptions:
+            await async_get_all_descriptions(hass)
         yield hass
     finally:
         await hass.async_stop(force=True)

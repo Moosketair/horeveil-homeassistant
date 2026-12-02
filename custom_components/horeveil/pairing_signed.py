@@ -24,6 +24,7 @@ from .phone_metadata import MAX_REVISION, PhoneMetadataStore
 from .realtime import MAX_EVENT_BODY, parse_event
 from .realtime_receiver import RealtimeReceiver
 from .receiver import SnapshotRequestError, _reply, async_read_snapshot_body
+from .state_snapshot import MAX_STATE_BODY, decode_state
 
 DIRECT_BASE = "/api/horeveil/direct/v1"
 _COMPONENTS = ("@method", "@target-uri", "content-type", "content-digest", "horeveil-server-id")
@@ -105,6 +106,37 @@ class SignedPairingHttp(PairingHttp):
         self._events = events
         self._event_ingress = PairingHttp(registry, local_source=_source, direct=True)
         self._catalog_ingress = PairingHttp(registry, local_source=_source, direct=True)
+        self._states_ingress = PairingHttp(registry, local_source=_source, direct=True)
+
+    async def states(self, request: web.Request, hass) -> web.Response:
+        if self._events is None:
+            return _response({"error": "not_found"}, 404)
+
+        async def handler(request):
+            if request.raw_path != f"{DIRECT_BASE}/states":
+                raise _InvalidRequest
+            pairing_id, secret = _credential(request)
+            _, body = await _read_json(request, None, max_body=MAX_STATE_BODY)
+
+            def verify(key, origin, server_id):
+                return _verify(request, body, "states", pairing_id, key, origin, server_id)
+
+            async def publish(association):
+                try:
+                    snapshot = decode_state(body)
+                except ValueError:
+                    return _response({"result": "invalid_state"}, 400)
+                try:
+                    status, result = await self._events.states.async_receive(association, snapshot, body)
+                except (HomeAssistantError, OSError):
+                    return _response({"result": "state_storage_unavailable"}, 503)
+                return _response(result, status)
+
+            return await _finish_publication(
+                hass, self._registry.async_publish_direct(pairing_id, secret, verify, publish, catalog=True),
+            )
+
+        return await self._states_ingress._run(request, handler)
 
     async def events(self, request: web.Request, hass) -> web.Response:
         events = self._events
@@ -214,9 +246,10 @@ class SignedPairingHttp(PairingHttp):
             event_access = "unavailable"
             stream_id = None
             catalog_headers = {"Horeveil-Catalog-Status": "unavailable"}
+            states_headers = {"Horeveil-States-Access": "unavailable"}
             if operation == "status" and self._events is not None:
                 async def on_signed_status():
-                    nonlocal event_access, stream_id, catalog_headers
+                    nonlocal event_access, stream_id, catalog_headers, states_headers
                     try:
                         stream_id = await self._events.async_stream(pairing_id)
                     except (HomeAssistantError, OSError):
@@ -224,6 +257,10 @@ class SignedPairingHttp(PairingHttp):
                     event_access = "enabled" if stream_id else "disabled"
                     try:
                         catalog_headers = await self._events.async_catalog_status(pairing_id)
+                    except (HomeAssistantError, OSError):
+                        pass
+                    try:
+                        states_headers = await self._events.states.async_status(pairing_id)
                     except (HomeAssistantError, OSError):
                         pass
 
@@ -271,6 +308,8 @@ class SignedPairingHttp(PairingHttp):
                     response.headers[CATALOG_CAPABILITY] = "1"
                     response.headers[EVENT_EXTENSIONS] = "catalog-consent-1, active-mode-1"
                     response.headers.update(catalog_headers)
+                    response.headers["Horeveil-States"] = "1"
+                    response.headers.update(states_headers)
                     if stream_id is not None:
                         response.headers[EVENT_STREAM] = stream_id
             return response

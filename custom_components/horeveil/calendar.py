@@ -1,6 +1,5 @@
 """Expose the latest fresh Horéveil snapshot as a read-only calendar."""
 
-from bisect import bisect_left
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
@@ -12,10 +11,10 @@ from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.util import dt as dt_util
 
 from . import HoreveilConfigEntry
+from .calendar_event import calendar_event
 from .receiver import SnapshotReceiver
 from .snapshot import CalendarOccurrence, Snapshot
-
-DISPLAY_DURATION = timedelta(minutes=1)
+from .state_calendar import register_calendars
 
 
 async def async_setup_entry(
@@ -25,37 +24,17 @@ async def async_setup_entry(
 ) -> None:
     """Add one calendar per configured Horéveil receiver."""
     async_add_entities([HoreveilCalendar(entry.entry_id, entry.runtime_data)])
+    register_calendars(hass, entry.entry_id, async_add_entities)
 
 
 def _calendar_event(installation_id: str, occurrence: CalendarOccurrence) -> CalendarEvent:
-    start = occurrence.sound_start
-    end = start + min(DISPLAY_DURATION, datetime.max.replace(tzinfo=UTC) - start)
-    local_start = dt_util.as_local(start)
-    if dt_util.as_local(end) < local_start:
-        # Core validates duration in local wall time. Stop just before a clock rollback.
-        offset = local_start.utcoffset()
-        microseconds = (end - start) // timedelta(microseconds=1)
-        first_changed = bisect_left(
-            range(microseconds + 1),
-            True,
-            key=lambda value: (
-                dt_util.as_local(start + timedelta(microseconds=value)).utcoffset() != offset
-            ),
-        )
-        end = start + timedelta(microseconds=max(0, first_changed - 1))
-
     description = "\n".join(
         f"{label} : {value}"
         for label, value in (("Catégorie", occurrence.category), ("Mode", occurrence.mode))
         if value.strip()
     )
-    return CalendarEvent(
-        start=start,
-        end=end,
-        summary=occurrence.name.strip() or "Réveil Horéveil",
-        description=description or None,
-        uid=f"{installation_id}/{occurrence.occurrence_id}",
-    )
+    return calendar_event(occurrence.sound_start, occurrence.name.strip() or "Réveil Horéveil",
+                          f"{installation_id}/{occurrence.occurrence_id}", description or None)
 
 
 class HoreveilCalendar(CalendarEntity):

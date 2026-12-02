@@ -15,9 +15,10 @@ from uuid import UUID, uuid4
 from homeassistant.exceptions import HomeAssistantError
 
 from .catalog import Catalog, parse_catalog, positive_number
-from .const import CATALOG_ENTRIES, DOMAIN, EVENT_RECEIVERS
+from .const import CATALOG_ENTRIES, DOMAIN, EVENT_RECEIVERS, STATE_ENTRIES
 from .pairing import Association, _BackupExcludedStore
 from .realtime import MAX_SEQUENCE, RealtimeEvent, event_uuid
+from .state_receiver import StateReceiver
 from .storage import StoreReadError, async_load_store
 
 _MAX_GRANTS = 64
@@ -77,6 +78,7 @@ class RealtimeReceiver:
         self._clock = clock
         self._elapsed = elapsed
         self._retire_devices = retire_devices
+        self.states = StateReceiver(hass, self, clock=clock, retire_devices=retire_devices)
         self._store = _BackupExcludedStore(
             hass, 1, f".cache/{DOMAIN}.realtime", private=True, atomic_writes=True,
         )
@@ -118,6 +120,8 @@ class RealtimeReceiver:
     def _invalidate_catalogs(self):
         for projection in self._hass.data.get(CATALOG_ENTRIES, {}).values():
             projection.invalidate()
+        for projection in self._hass.data.get(STATE_ENTRIES, {}).values():
+            projection.invalidate()
 
     async def _save(self, grants: dict) -> None:
         if self._hass.is_stopping:
@@ -138,6 +142,40 @@ class RealtimeReceiver:
         if grant and self._hass.config_entries.async_get_entry(grant["entry_id"]) is not None:
             return grant["stream_id"]
         return None
+
+    async def _verified_state_route(self, key, grant):
+        entry_id, stream = grant["entry_id"], grant["stream_id"]
+        if self._hass.config_entries.async_get_entry(entry_id) is None:
+            return None
+        try:
+            guard = await self._read_guard(key)
+            if guard is not None and guard["stream_id"] != stream:
+                raise StoreReadError("state_route_unavailable")
+        except StoreReadError:
+            if projection := self._hass.data.get(STATE_ENTRIES, {}).get(entry_id):
+                projection.update(stream, None)
+            raise
+        return entry_id, stream
+
+    async def async_state_route(self, pairing_id):
+        key = str(pairing_id)
+        if grant := (await self._load()).get(key):
+            return await self._verified_state_route(key, grant)
+        return None
+
+    async def async_state_routes(self, entry_id, active):
+        grants = await self._load()
+        result = []
+        for pairing in map(str, active):
+            grant = grants.get(pairing)
+            if grant is not None and grant["entry_id"] == entry_id:
+                try:
+                    route = await self._verified_state_route(pairing, grant)
+                except StoreReadError:
+                    continue
+                if route is not None:
+                    result.append((pairing, route[1]))
+        return result
 
     def _catalog_store(self, key: str):
         return _BackupExcludedStore(
@@ -403,9 +441,15 @@ class RealtimeReceiver:
         finally:
             # The pairing tombstone is already durable. Scrub the body even if the guard fails.
             if revoked:
-                await self._erase_catalog(key, stream)
+                try:
+                    await self._erase_catalog(key, stream)
+                finally:
+                    await self.states.async_retire(key, previous)
         if not revoked:
-            await self._erase_catalog(key, stream)
+            try:
+                await self._erase_catalog(key, stream)
+            finally:
+                await self.states.async_retire(key, previous)
 
     async def _retire_revoked_orphan(self, key):
         streams = set()
@@ -422,12 +466,15 @@ class RealtimeReceiver:
         for stream in streams:
             for projection in self._hass.data.get(CATALOG_ENTRIES, {}).values():
                 projection.update(stream, None)
+            for projection in self._hass.data.get(STATE_ENTRIES, {}).values():
+                projection.update(stream, None)
             if self._retire_devices is not None:
                 self._retire_devices(None, stream)
         if stored or unreadable:
             await self._retire(key, None, None, revoked=True)
         else:
             await asyncio.to_thread(_remove_quarantined_catalogs, Path(self._catalog_store(key).path))
+            await self.states.async_retire(key)
         if unreadable and not streams:
             raise StoreReadError("revoked_device_identity_unavailable")
 

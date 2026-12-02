@@ -6,14 +6,18 @@ from homeassistant.components import webhook
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryError
+from homeassistant.exceptions import ConfigEntryError, HomeAssistantError
 
-from .const import CALENDAR_RECEIVERS, CATALOG_ENTRIES, DOMAIN, EVENT_RECEIVERS, PAIRING_RUNTIME, RELAY_TOKEN, WEBHOOK_ID
+from .const import (
+    CALENDAR_RECEIVERS, CATALOG_ENTRIES, DOMAIN, EVENT_RECEIVERS, PAIRING_RUNTIME, RELAY_TOKEN, STATE_ENTRIES, WEBHOOK_ID,
+)
 from .receiver import SnapshotReceiver, calendar_store
+from .pairing import PairingError
+from .state_entities import StateProjection
 
 type HoreveilConfigEntry = ConfigEntry[SnapshotReceiver]
 
-PLATFORMS = (Platform.CALENDAR, Platform.EVENT, Platform.SENSOR)
+PLATFORMS = (Platform.CALENDAR, Platform.EVENT, Platform.SENSOR, Platform.BINARY_SENSOR)
 CONFIG_SCHEMA = probatio.Schema({probatio.Optional(DOMAIN): probatio.Any(None, dict)}, extra=probatio.ALLOW_EXTRA)
 
 
@@ -59,10 +63,24 @@ async def async_setup_entry(hass: HomeAssistant, entry: HoreveilConfigEntry) -> 
     if data is not None:
         data.setdefault(CALENDAR_RECEIVERS, {})[entry.entry_id] = receiver
     try:
+        runtime = (data or {}).get(PAIRING_RUNTIME)
+        events = getattr(runtime, "events", None)
+        if events is not None:
+            data.setdefault(STATE_ENTRIES, {})[entry.entry_id] = StateProjection(hass, entry.entry_id)
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+        if events is not None:
+            try:
+                await runtime.registry.async_restore_event_catalogs(
+                    lambda active: events.states.async_restore(entry.entry_id, active),
+                )
+            except (HomeAssistantError, OSError, PairingError):
+                pass
+        if (projection := (data or {}).get(CATALOG_ENTRIES, {}).get(entry.entry_id)) is not None:
+            projection.prune()
     except BaseException:
         if data is not None:
             data[CALENDAR_RECEIVERS].pop(entry.entry_id, None)
+            _close_states(data, entry.entry_id)
             _close_catalog(data, entry.entry_id)
         webhook.async_unregister(hass, entry.data[WEBHOOK_ID])
         await receiver.async_close()
@@ -88,6 +106,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: HoreveilConfigEntry) ->
     webhook.async_unregister(hass, entry.data[WEBHOOK_ID])
     await entry.runtime_data.async_close()
     data.get(CALENDAR_RECEIVERS, {}).pop(entry.entry_id, None)
+    _close_states(data, entry.entry_id)
     _close_catalog(data, entry.entry_id)
     return True
 
@@ -96,6 +115,11 @@ def _close_catalog(data, entry_id):
     if (projection := data.get(CATALOG_ENTRIES, {}).pop(entry_id, None)) is not None:
         projection.close()
         data.get(EVENT_RECEIVERS, {}).pop(entry_id, None)
+
+
+def _close_states(data, entry_id):
+    if (projection := data.get(STATE_ENTRIES, {}).pop(entry_id, None)) is not None:
+        projection.close()
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: HoreveilConfigEntry) -> None:

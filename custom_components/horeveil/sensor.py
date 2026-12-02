@@ -18,6 +18,7 @@ from homeassistant.util import dt as dt_util
 from . import HoreveilConfigEntry
 from .receiver import SnapshotReceiver
 from .snapshot import CalendarOccurrence, Snapshot
+from .state_sensor import register_sensors
 
 SENSORS = (
     SensorEntityDescription(
@@ -47,6 +48,7 @@ async def async_setup_entry(
     async_add_entities(
         [HoreveilSensor(entry.entry_id, description, schedule) for description in SENSORS]
     )
+    register_sensors(hass, entry.entry_id, async_add_entities)
 
 
 class SnapshotSensorSchedule:

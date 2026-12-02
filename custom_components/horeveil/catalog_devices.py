@@ -89,6 +89,7 @@ class CatalogDevices:
         self._category_factory = category_factory
         self._registry = dr.async_get(hass)
         self.catalogs = {}
+        self.states = {}
         self._pairings = {}
         self._phones = {}
         self._applied = {}
@@ -108,8 +109,11 @@ class CatalogDevices:
         return f"{self.localized('Téléphone', 'Phone')} {stream[:8]}"
 
     def _shared_phone_name(self, stream):
+        if (state := self.states.get(stream)) is not None and state.phone_name is not None:
+            return state.phone_name
         runtime = self.hass.data.get(PAIRING_RUNTIME)
-        if runtime is not None and self.catalogs[stream].share_names:
+        catalog = self.catalogs.get(stream)
+        if runtime is not None and catalog is not None and catalog.share_names:
             label = runtime.catalog_phone_labels.get(self._pairings.get(stream))
             if isinstance(label, str) and label.strip() and label.isprintable() and len(label) <= 64:
                 return label
@@ -131,9 +135,10 @@ class CatalogDevices:
         """Qualify only identical category labels across this entry."""
         if self._closed:
             return
-        phones = unique_labels({(stream,): self.phone_name(stream) for stream in self.catalogs})
-        categories = {(stream, item.id): self.item_name("category", item)
-                      for stream, catalog in self.catalogs.items() for item in catalog.categories.values()}
+        streams = self.catalogs.keys() | self.states.keys()
+        phones = unique_labels({(stream,): self.phone_name(stream) for stream in streams})
+        categories = {(stream, identity): self.item_name("category", item)
+                      for stream in streams for identity, item in self._categories(stream).items()}
         sources = defaultdict(set)
         for (stream, _), name in categories.items():
             sources[label_key(name)].add(stream)
@@ -141,7 +146,7 @@ class CatalogDevices:
                                for key, name in categories.items()})
         for device in _devices(self._registry, self.entry.entry_id):
             identity = _identity(device)
-            if identity is None or identity[1] not in self.catalogs:
+            if identity is None or identity[1] not in streams:
                 continue
             kind, stream, *category = identity
             if kind == "phone":
@@ -163,9 +168,40 @@ class CatalogDevices:
             return None
         return (identity[1], None) if identity[0] == "phone" else (identity[1], identity[2])
 
+    def _categories(self, stream):
+        state = self.states.get(stream)
+        catalog = self.catalogs.get(stream)
+        categories = dict(state.categories) if state else {}
+        if catalog is not None:
+            for identity, item in catalog.categories.items():
+                if item.label is not None or identity not in categories:
+                    categories[identity] = item
+        return categories
+
+    @callback
+    def update_states(self, stream, snapshot):
+        previous = self.states.get(stream)
+        if snapshot is not None and snapshot.scope:
+            self.states[stream] = snapshot
+            if (previous is not None and snapshot.phone_name == previous.phone_name
+                    and {key: item.label for key, item in snapshot.categories.items()}
+                    == {key: item.label for key, item in previous.categories.items()}):
+                return
+        else:
+            self.states.pop(stream, None)
+        self._refresh_devices(stream)
+
+    def device(self, stream, category=None):
+        if category is None:
+            return self._registry.async_get_device_by_identifier(device_key("phone", stream), self.entry.entry_id)
+        return self._registry.async_get_child_device_by_identifier(
+            device_key("category", stream, category), self.entry.entry_id,
+        )
+
     def prune(self, source=None):
         """Disable children first so an unavailable parent cannot leave a private name behind."""
         name = self.localized("Indisponible", "Unavailable")
+        categories = {}
         for device in _devices(self._registry, self.entry.entry_id):
             identity = _identity(device)
             if identity is None:
@@ -173,8 +209,10 @@ class CatalogDevices:
             kind, stream, *category = identity
             if source is not None and stream != source:
                 continue
-            current = self.catalogs.get(stream)
-            if current is None or (kind == "category" and category[0] not in current.categories):
+            if stream not in categories:
+                categories[stream] = self._categories(stream)
+            if ((stream not in self.catalogs and stream not in self.states)
+                    or (kind == "category" and category[0] not in categories[stream])):
                 _disable(self._registry, device, name)
 
     @callback
@@ -185,7 +223,6 @@ class CatalogDevices:
         current = catalog if catalog is not None and catalog.enabled else None
         if current is None:
             self.catalogs.pop(stream, None)
-            self._phones.pop(stream, None)
             self._pairings.pop(stream, None)
         else:
             self.catalogs[stream] = current
@@ -196,21 +233,26 @@ class CatalogDevices:
             if source == stream:
                 entity.forget(stream)
                 entity.set_available(current is not None and category in current.categories)
-        self.prune(stream)
-        if current is not None:
-            self._register(stream, current)
-        self.refresh_names()
+        self._refresh_devices(stream)
         if catalog is not None:
             self._applied[stream] = catalog.digest, catalog.generation
 
-    def _register(self, stream, catalog):
+    def _refresh_devices(self, stream):
+        self.prune(stream)
+        if stream in self.catalogs or stream in self.states:
+            self._register(stream)
+        else:
+            self._phones.pop(stream, None)
+        self.refresh_names()
+
+    def _register(self, stream):
         parent = self._registry.async_get_or_create(
             config_entry_id=self.entry.entry_id, identifiers={device_key("phone", stream)}, name=self._shared_phone_name(stream),
         )
         self._phones[stream] = parent.id
         if parent.disabled_by is dr.DeviceEntryDisabler.INTEGRATION:
             parent = self._registry.async_update_device(parent.id, disabled_by=None)
-        for category in catalog.categories.values():
+        for category in self._categories(stream).values():
             identifiers = {device_key("category", stream, category.id)}
             device = self._registry.async_get_or_create_child(
                 config_entry_id=self.entry.entry_id, parent_device_id=parent.id, identifiers=identifiers,

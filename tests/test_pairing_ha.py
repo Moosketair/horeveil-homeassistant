@@ -132,7 +132,7 @@ class NativePairingTests(unittest.IsolatedAsyncioTestCase):
             http=http, directory=self.directory,
             config=SimpleNamespace(path=self.directory.joinpath, components={"frontend"}, external_url=None, language="en"),
             data={}, ws_commands={}, views=views, listeners=listeners, panels={},
-            bus=SimpleNamespace(async_listen_once=listeners.__setitem__),
+            bus=SimpleNamespace(async_listen_once=listeners.__setitem__, async_listen=lambda *_: lambda: None),
         )
 
     def config(self):

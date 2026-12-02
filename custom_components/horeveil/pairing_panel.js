@@ -97,7 +97,7 @@ const template = `
           </button>
         </div>
         <p id="empty">Aucun téléphone associé.</p>
-        <p id="events-help" class="muted" hidden>La réception des événements se règle par téléphone, indépendamment du calendrier. Les événements de plus de 30 secondes nécessitent l’option de réception tardive. Au-delà de 2 minutes, ou à l’échéance d’un rappel ou d’un report, ils ne déclenchent aucune automatisation. Le téléphone gère les types et les libellés qu’il partage.</p>
+        <p id="events-help" class="muted" hidden>La destination des événements et des états se règle par téléphone, indépendamment du calendrier global. Le téléphone choisit les types, les états et les libellés qu’il partage. Les événements de plus de 30 secondes nécessitent l’option de réception tardive. Au-delà de 2 minutes, ou à l’échéance d’un rappel ou d’un report, ils ne déclenchent aucune automatisation.</p>
         <ul id="phones" hidden></ul>
       </section>
       <section aria-labelledby="add-title">
@@ -680,7 +680,7 @@ class HoreveilAssociation extends HTMLElement {
       select.add(option);
     }
     select.value = selected;
-    label.append("Réception des événements · entrée de destination", select);
+    label.append("Réception des événements et des états · entrée de destination", select);
 
     const lateLabel = document.createElement("label");
     lateLabel.className = "check";
@@ -692,10 +692,10 @@ class HoreveilAssociation extends HTMLElement {
       const entry = select.value;
       const allowLate = Boolean(entry && late.checked);
       this.#showDialog({
-        title: "Modifier la réception des événements",
+        title: "Modifier la réception des événements et des états",
         description: entry
-          ? `Autoriser « ${phone} » à envoyer des événements vers « ${destinations.get(entry)} ». Réception tardive ${allowLate ? "activée" : "désactivée"}.`
-          : `Désactiver la réception des événements de « ${phone} ».`,
+          ? `Autoriser « ${phone} » à envoyer ses événements et états partagés vers « ${destinations.get(entry)} ». Réception tardive des événements ${allowLate ? "activée" : "désactivée"}.`
+          : `Désactiver la réception des événements et des états de « ${phone} ».`,
         button: "Confirmer",
         action: () => this.#mutate("event_access", {
           pairing_id: id, entry_id: entry || null, allow_late: allowLate, confirmed: true,

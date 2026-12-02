@@ -4,14 +4,14 @@
 
 Utilisez Home Assistant **2026.10.0 ou ultérieur**. Pour le catalogue, utilisez l’APK Horéveil Android **2.7.4 build 2**, révision **`d28519f3fb74`**, ou une version qui prend en charge `horeveil_catalog` v1. Le numéro de version seul ne distingue pas ce candidat. Un ancien APK compatible avec `horeveil_event` v1 permet d’utiliser l’entité globale sur un flux qui n’a jamais négocié le catalogue.
 
-Une fois la préversion publiée, ouvrez la fiche Horéveil dans HACS. Dans **⋮ → Retélécharger**, ouvrez le choix d’une autre version, puis sélectionnez explicitement **0.5.1-beta.2**. Actualisez les informations du dépôt si la préversion vient d’être publiée. Pour une première installation, ajoutez le dépôt Horéveil comme dépôt personnalisé de type **Intégration**. [Dépôt Horéveil](https://github.com/Moosketair/horeveil-homeassistant) · [Sélection d’une version dans HACS](https://www.hacs.xyz/docs/use/repositories/dashboard/#downloading-a-specific-version-of-a-repository)
+Une fois la préversion publiée, ouvrez la fiche Horéveil dans HACS. Dans **⋮ → Retélécharger**, ouvrez le choix d’une autre version, puis sélectionnez **0.5.2-beta.1**. Actualisez les informations du dépôt si nécessaire. Pour une première installation, ajoutez le dépôt Horéveil comme dépôt personnalisé de type **Intégration**. Les nouveaux états exigent un APK qui prend en charge `horeveil_state` v1. [Notes et activation](RELEASE_0.5.2-beta.1.md) · [Sélection d’une version dans HACS](https://www.hacs.xyz/docs/use/repositories/dashboard/#downloading-a-specific-version-of-a-repository)
 
 Redémarrez Home Assistant. Sur une installation existante, gardez l’entrée et l’association actuelles. Pour une installation manuelle, copiez `custom_components/horeveil` depuis l’archive source de la préversion dans la configuration Home Assistant, puis redémarrez. Pour revenir au canal stable, choisissez **0.4.0** dans HACS ou réinstallez son archive source.
 
 ## Autoriser le téléphone dans Home Assistant
 
 1. Ouvrez Home Assistant en HTTPS avec un compte administrateur, puis ouvrez le panneau **Horéveil**. Au besoin, créez l’entrée dans **Paramètres → Appareils et services** et [associez le téléphone](../README.md#synchronisation-directe).
-2. Sous **Téléphones associés**, repérez le téléphone. Dans **Réception des événements · entrée de destination**, choisissez l’entrée Horéveil à alimenter.
+2. Sous **Téléphones associés**, repérez le téléphone. Dans **Réception des événements et des états · entrée de destination**, choisissez l’entrée Horéveil à alimenter.
 3. Cliquez sur **Enregistrer la réception**, puis **Confirmer**. Plusieurs téléphones peuvent partager la même destination. Pour retirer uniquement l’accès aux événements, choisissez **Désactivée**, puis enregistrez et confirmez.
 
 ## Activer le partage dans Android

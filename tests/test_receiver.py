@@ -109,7 +109,7 @@ class ConfigEntries:
         self.hass = hass
 
     async def async_forward_entry_setups(self, entry, platforms):
-        assert platforms == ("calendar", "event", "sensor")
+        assert platforms == ("calendar", "event", "sensor", "binary_sensor")
         entities = []
         await setup_calendar(self.hass, entry, entities.extend)
         self.calendar = entities[0]
@@ -121,7 +121,7 @@ class ConfigEntries:
             entity.async_write_ha_state()
 
     async def async_unload_platforms(self, entry, platforms):
-        assert platforms == ("calendar", "event", "sensor")
+        assert platforms == ("calendar", "event", "sensor", "binary_sensor")
         for entity in (self.calendar, *self.sensors.values()):
             for callback in entity.remove_callbacks:
                 callback()
@@ -237,7 +237,9 @@ with patch.dict(
             SensorDeviceClass=SimpleNamespace(TIMESTAMP="timestamp", ENUM="enum"),
         ),
         "homeassistant.const": fake_module(
-            "homeassistant.const", Platform=SimpleNamespace(CALENDAR="calendar", EVENT="event", SENSOR="sensor"),
+            "homeassistant.const", Platform=SimpleNamespace(
+                CALENDAR="calendar", EVENT="event", SENSOR="sensor", BINARY_SENSOR="binary_sensor",
+            ),
             EVENT_HOMEASSISTANT_STOP="homeassistant_stop",
         ),
         "homeassistant.core": fake_module(
@@ -249,6 +251,7 @@ with patch.dict(
         "homeassistant.helpers": fake_module("homeassistant.helpers"),
         "homeassistant.helpers.device_registry": fake_module(
             "homeassistant.helpers.device_registry", async_get=lambda hass: hass,
+            EVENT_DEVICE_REGISTRY_UPDATED="device_registry_updated",
             async_entries_for_config_entry=lambda registry, entry: (),
             async_child_entries_for_config_entry=lambda registry, entry: (),
         ),
@@ -360,6 +363,7 @@ class ReceiverTests(unittest.IsolatedAsyncioTestCase):
     async def start_receiver(self):
         self.hass = SimpleNamespace(
             directory=self.directory,
+            data={},
             hooks={},
             listeners={},
             timers={},

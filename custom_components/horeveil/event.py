@@ -29,7 +29,6 @@ async def async_setup_entry(
             )
         except (HomeAssistantError, OSError, PairingError):
             pass
-    projection.prune()
 
 
 class LiveEvents(EventEntity):

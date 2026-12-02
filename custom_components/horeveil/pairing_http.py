@@ -109,7 +109,7 @@ async def _read_json(
 
     try:
         payload = json.loads(body.decode("utf-8"), object_pairs_hook=_unique_object, parse_constant=invalid_constant)
-    except ValueError:
+    except (ValueError, RecursionError):
         raise _InvalidRequest from None
     if not isinstance(payload, dict) or (
         fields is not None and payload.keys() != fields and payload.keys() != alternative_fields
