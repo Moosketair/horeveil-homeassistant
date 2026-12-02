@@ -42,7 +42,7 @@
     },
     "sensor": {
       "state_phone_name": {"name": "Phone name"},
-      "state_selected_mode": {"name": "Selected mode", "state_attributes": {"mode_name": {"name": "Mode name"}}},
+      "state_selected_mode": {"name": "Selected mode", "state": {"none": "None"}, "state_attributes": {"mode_name": {"name": "Mode name"}}},
       "state_next_target": {"name": "Next predicted alarm target time"},
       "state_next_sound": {"name": "Next predicted alarm first sound"},
       "state_next_name": {"name": "Next predicted alarm name"},
@@ -50,7 +50,7 @@
       "state_snooze_until": {"name": "Next snooze deadline"},
       "state_nap_phase": {"name": "Nap phase", "state": {"idle": "Idle", "countdown": "Countdown", "ringing": "Ringing phase"}},
       "state_nap_until": {"name": "Nap countdown ends"},
-      "state_absence_until": {"name": "Earliest active absence end"},
+      "state_absence_until": {"name": "Next absence end"},
       "state_next_absence": {"name": "Next absence starts"},
       "state_received_at": {"name": "Last state synchronization"},
       "next_alarm": {

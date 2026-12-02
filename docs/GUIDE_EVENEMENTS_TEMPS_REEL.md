@@ -24,6 +24,12 @@ Redémarrez Home Assistant. Sur une installation existante, gardez l’entrée e
 
 Dans **Événements en temps réel**, activez explicitement **Synchroniser le catalogue**. Le téléphone synchronise ensuite automatiquement les catégories, les réveils et les modes autorisés, indépendamment du calendrier. Les vrais noms sont facultatifs et les comptes Home Assistant qui peuvent accéder aux choix des déclencheurs peuvent les voir. Quand le partage des noms est désactivé, les menus utilisent des alias stables. Attendez la confirmation de la synchronisation avant de créer des règles ciblées. Un retrait à distance prend effet lorsque Home Assistant l’acquitte.
 
+## Lire le mode sélectionné et les absences
+
+**Mode sélectionné** affiche **Aucun** quand la dernière configuration confirmée de la catégorie ne contient aucune sélection. Une sélection mémorisée peut subsister quand le filtrage par mode est désactivé. Quand la configuration est indisponible, Home Assistant affiche son état d’indisponibilité. Dans les automatisations, utilisez `none` pour l’absence de sélection ou l’UUID du mode pour une sélection. Le nom personnalisé, lorsqu’il est partagé, est conservé dans l’attribut `mode_name`.
+
+**Prochaine fin d’absence** indique la première échéance parmi les absences actuellement actives. Si deux absences se chevauchent, la première peut prendre fin pendant que l’autre reste active. L’échéance est la borne de fin exclusive de la période civile dans le fuseau du téléphone. Le capteur de prochaine absence indique le début d’une période future.
+
 ## Créer un déclencheur d’appareil Horéveil
 
 Dans **Paramètres → Automatisations et scènes**, créez une automatisation, puis suivez **Ajouter un déclencheur → Par type → Appareil → Horéveil**. Choisissez directement l’appareil **Travail** ou **Personnel** pour limiter les menus Réveil et Mode à cette catégorie. Pour couvrir plusieurs catégories ou téléphones, choisissez l’appareil global Horéveil ou un téléphone.

@@ -42,7 +42,7 @@
     },
     "sensor": {
       "state_phone_name": {"name": "Nom du téléphone"},
-      "state_selected_mode": {"name": "Mode sélectionné", "state_attributes": {"mode_name": {"name": "Nom du mode"}}},
+      "state_selected_mode": {"name": "Mode sélectionné", "state": {"none": "Aucun"}, "state_attributes": {"mode_name": {"name": "Nom du mode"}}},
       "state_next_target": {"name": "Heure cible du prochain réveil prévu"},
       "state_next_sound": {"name": "Premier son du prochain réveil prévu"},
       "state_next_name": {"name": "Nom du prochain réveil prévu"},
@@ -50,7 +50,7 @@
       "state_snooze_until": {"name": "Prochaine échéance de report"},
       "state_nap_phase": {"name": "Phase de la sieste", "state": {"idle": "Inactive", "countdown": "Compte à rebours", "ringing": "Phase de sonnerie"}},
       "state_nap_until": {"name": "Fin du compte à rebours de sieste"},
-      "state_absence_until": {"name": "Première fin d’absence en cours"},
+      "state_absence_until": {"name": "Prochaine fin d’absence"},
       "state_next_absence": {"name": "Début de la prochaine absence"},
       "state_received_at": {"name": "Dernière synchronisation des états"},
       "next_alarm": {
