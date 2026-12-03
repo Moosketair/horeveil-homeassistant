@@ -13,6 +13,7 @@ from .const import (
 )
 from .receiver import SnapshotReceiver, calendar_store
 from .pairing import PairingError
+from .schedule_runtime import async_remove_schedule, async_restore_schedule, schedule_ready
 from .state_entities import StateProjection
 
 type HoreveilConfigEntry = ConfigEntry[SnapshotReceiver]
@@ -77,6 +78,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HoreveilConfigEntry) -> 
                 pass
         if (projection := (data or {}).get(CATALOG_ENTRIES, {}).get(entry.entry_id)) is not None:
             projection.prune()
+            await async_restore_schedule(hass, entry.entry_id)
     except BaseException:
         if data is not None:
             data[CALENDAR_RECEIVERS].pop(entry.entry_id, None)
@@ -85,12 +87,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: HoreveilConfigEntry) -> 
         webhook.async_unregister(hass, entry.data[WEBHOOK_ID])
         await receiver.async_close()
         raise
+    schedule_ready(hass, entry.entry_id, True)
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: HoreveilConfigEntry) -> bool:
     """Stop accepting requests on the entry."""
     data = getattr(hass, "data", {})
+    schedule_ready(hass, entry.entry_id, False)
     receivers = data.get(EVENT_RECEIVERS, {})
     publish = receivers.pop(entry.entry_id, None)
     unloaded = False
@@ -101,6 +105,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: HoreveilConfigEntry) ->
     finally:
         if not unloaded and publish is not None:
             receivers[entry.entry_id] = publish
+        if not unloaded:
+            schedule_ready(hass, entry.entry_id, True)
     if not unloaded:
         return False
     webhook.async_unregister(hass, entry.data[WEBHOOK_ID])
@@ -127,3 +133,5 @@ async def async_remove_entry(hass: HomeAssistant, entry: HoreveilConfigEntry) ->
     await calendar_store(hass, entry.entry_id).async_remove()
     if (runtime := getattr(hass, "data", {}).get(PAIRING_RUNTIME)) is not None and runtime.universal:
         await runtime.async_remove_event_destination(entry.entry_id)
+    if getattr(hass, "data", None) is not None:
+        await async_remove_schedule(hass, entry.entry_id)

@@ -14,6 +14,7 @@ MAX_STATE_BODY = 1_048_576
 RUNTIME_TTL = timedelta(minutes=5)
 MAX_HORIZON = timedelta(days=90)
 MAX_CIVIL_WINDOW = timedelta(days=91)
+MAX_SOUND_LEAD = timedelta(days=1)
 SCOPES = frozenset({"configuration", "forecast", "runtime", "absences", "labels", "phone_name"})
 KINDS = frozenset({"holiday", "rtt", "rest", "other"})
 _STAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?Z")
@@ -89,6 +90,10 @@ class StateOccurrence:
     sound_start: datetime
     target_at: datetime
 
+    @property
+    def alarm_id(self) -> str:
+        return self.occurrence_id.partition("/")[0]
+
 
 @dataclass(frozen=True, slots=True)
 class StateAbsence:
@@ -116,6 +121,7 @@ class StateSnapshot:
     absences_until: datetime | None
     periods: tuple[StateAbsence, ...]
     digest: str
+    forecast_end: datetime | None = None
 
 
 def _category(row, scope, generated):
@@ -156,7 +162,7 @@ def _occurrence(row, category_ids, labels, generated, end):
     sound, target = _date(row["sound_start"]), _date(row["target_at"])
     if (category is not None and category not in category_ids
             or not sound < end or target < max(sound, generated)
-            or target - sound > timedelta(days=1)):
+            or target - sound > MAX_SOUND_LEAD):
         raise ValueError
     return StateOccurrence(row["id"], category, _label(row["name"], labels), sound, target)
 
@@ -175,7 +181,7 @@ def _absence(row, category_ids, labels, generated):
 def _window(payload, scope, name, key, limit, parse, generated, *, forecast=False):
     data = _section(payload[name], scope, name)
     if data is None:
-        return None, ()
+        return None, None, ()
     if forecast:
         _object(data, "expires_at", key, "window_end_exclusive")
         window_end = _date(data["window_end_exclusive"])
@@ -186,7 +192,7 @@ def _window(payload, scope, name, key, limit, parse, generated, *, forecast=Fals
     if (not generated < expires <= min(window_end, generated + MAX_HORIZON)
             or forecast and window_end > generated + MAX_CIVIL_WINDOW):
         raise ValueError
-    return expires, tuple(parse(row, window_end) for row in _list(data[key], limit))
+    return expires, window_end, tuple(parse(row, window_end) for row in _list(data[key], limit))
 
 
 def decode_state(body: bytes) -> StateSnapshot:
@@ -214,11 +220,12 @@ def decode_state(body: bytes) -> StateSnapshot:
             raise ValueError
         ids = set(categories)
         labels = "labels" in scope
-        forecast_until, occurrences = _window(payload, scope, "forecast", "occurrences", 20_000,
-                                               lambda row, end: _occurrence(row, ids, labels, generated, end),
-                                               generated, forecast=True)
-        absences_until, periods = _window(payload, scope, "absences", "periods", 1024,
-                                         lambda row, _: _absence(row, ids, labels, generated), generated)
+        forecast_until, forecast_end, occurrences = _window(
+            payload, scope, "forecast", "occurrences", 20_000,
+            lambda row, end: _occurrence(row, ids, labels, generated, end), generated, forecast=True,
+        )
+        absences_until, _, periods = _window(payload, scope, "absences", "periods", 1024,
+                                            lambda row, _: _absence(row, ids, labels, generated), generated)
         if (len({item.occurrence_id for item in occurrences}) != len(occurrences)
                 or len({item.id for item in periods}) != len(periods)):
             raise ValueError
@@ -239,7 +246,8 @@ def decode_state(body: bytes) -> StateSnapshot:
             payload["revision"], payload["consent_generation"], generated, scope,
             _label(payload["phone_name"], "phone_name" in scope, 1024), categories, forecast_until,
             tuple(sorted(occurrences, key=lambda row: (row.sound_start, row.occurrence_id))),
-            nap, absences_until, tuple(sorted(periods, key=lambda row: (row.starts_at, row.id))), sha256(body).hexdigest(),
+            nap, absences_until, tuple(sorted(periods, key=lambda row: (row.starts_at, row.id))),
+            sha256(body).hexdigest(), forecast_end,
         )
     except (ValueError, RecursionError, OverflowError):
         raise ValueError("Invalid state projection") from None

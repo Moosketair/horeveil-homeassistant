@@ -91,17 +91,35 @@
       "nap_started": "Début de sieste",
       "nap_finished": "Fin du temps de sieste",
       "nap_cancelled": "Annulation de sieste",
-      "mode_changed": "Changement de mode"
+      "mode_changed": "Changement de mode",
+      "before_target": "Avant l’heure cible prévue du réveil",
+      "before_first_sound": "Avant le premier son prévu",
+      "at_target": "À l’heure cible prévue du réveil",
+      "after_target": "Après l’heure cible prévue du réveil",
+      "after_ringing": "Après le début réel de la sonnerie",
+      "after_dismissal": "Après l’arrêt volontaire du réveil",
+      "after_snooze": "Après un report confirmé",
+      "after_nap": "Après la fin du compte à rebours de sieste"
+    },
+    "condition_type": {
+      "forecast_present": "Un réveil est prévu dans la durée indiquée",
+      "forecast_absent": "Aucun réveil n’est prévu dans la durée indiquée"
     },
     "extra_fields": {
       "category": "Catégorie",
       "alarm": "Réveil",
       "mode": "Mode actif",
-      "new_mode": "Nouveau mode"
+      "new_mode": "Nouveau mode",
+      "offset": "Décalage",
+      "catch_up": "Tolérance de rattrapage",
+      "window": "Durée de recherche depuis maintenant"
     },
     "extra_fields_descriptions": {
       "category": "Pour limiter les choix de réveils et de modes, sélectionnez la catégorie comme appareil. Ici, les menus sont indépendants et des filtres incompatibles ne déclenchent jamais la règle.",
-      "mode": "Mode de la catégorie au moment du fait Android."
+      "mode": "Mode actif indiqué par la source du déclencheur ou de la condition.",
+      "offset": "De 0 à 24 heures, à la seconde près.",
+      "catch_up": "De 0 à 24 heures. Laissez vide ou à zéro pour ignorer les échéances manquées.",
+      "window": "La recherche utilise l’heure cible. Pour vérifier une absence, sélectionnez une catégorie partagée dont la fenêtre est couverte."
     }
   }
 }

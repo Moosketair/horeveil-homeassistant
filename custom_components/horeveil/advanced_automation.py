@@ -1,0 +1,169 @@
+"""Time references and filters shared by Horéveil device automations."""
+
+from bisect import bisect_left
+from datetime import timedelta
+
+import probatio
+
+from homeassistant.helpers.selector import DurationSelector, SelectSelector
+
+from .const import STATE_ENTRIES
+from .realtime import event_uuid
+from .schedule_runtime import SCHEDULERS, forecast_is_current
+from .state_snapshot import MAX_SOUND_LEAD
+
+ALL = "all"
+NONE = "none"
+DAY = timedelta(days=1)
+NORMAL_LATENESS = timedelta(seconds=5)
+
+FORECAST_TYPES = {
+    "before_target": ("target_at", -1),
+    "before_first_sound": ("sound_start", -1),
+    "at_target": ("target_at", 0),
+    "after_target": ("target_at", 1),
+}
+REAL_TYPES = {
+    "after_ringing": ("alarm_started", "alarm_progressive_started"),
+    "after_dismissal": ("alarm_dismissed",),
+    "after_snooze": ("alarm_snoozed",),
+    "after_nap": ("nap_finished",),
+}
+CONDITION_TYPES = ("forecast_present", "forecast_absent")
+FILTERS = ("category", "alarm", "mode")
+REFERENCE_ATTRIBUTES = ("category_id", "alarm_id", "active_mode_id")
+DURATION = DurationSelector({"enable_day": False, "enable_second": True})
+
+
+def choice(value, *, allow_none=False):
+    if value == ALL or (allow_none and value == NONE):
+        return value
+    try:
+        source, item = value.split("/")
+        event_uuid(source)
+        event_uuid(item)
+    except (AttributeError, ValueError):
+        raise probatio.Invalid("Invalid Horéveil reference") from None
+    return value
+
+
+def duration(value, *, maximum=86_400, minimum=0):
+    """Validate a native duration with whole, nonnegative seconds."""
+    units = {"days": 86_400, "hours": 3_600, "minutes": 60, "seconds": 1}
+    if (not isinstance(value, dict) or value.keys() - units.keys()
+            or any(type(amount) is not int or amount < 0 for amount in value.values())):
+        raise probatio.Invalid("Invalid Horéveil duration")
+    total = sum(units[unit] * amount for unit, amount in value.items())
+    if not minimum <= total <= maximum:
+        raise probatio.Invalid("Horéveil duration is outside the allowed range")
+    return value
+
+
+def as_delta(value):
+    return timedelta(**value)
+
+
+def filters_schema(*, forecast):
+    return {
+        probatio.Optional("category"): lambda value: choice(value, allow_none=True),
+        probatio.Optional("alarm"): choice,
+        probatio.Optional("mode"): lambda value: choice(value, allow_none=forecast),
+    }
+
+
+def filter_field(projection, config, field, choices, *, allow_none):
+    options = [{"value": ALL, "label": projection.localized("Tous", "Any")}]
+    if allow_none:
+        label = ("Sans catégorie", "Uncategorized") if field == "category" else ("Aucun", "None")
+        options.append({"value": NONE, "label": projection.localized(*label)})
+    options.extend(choices)
+    value = config.get(field)
+    if value is not None and value not in {option["value"] for option in options}:
+        choice(value, allow_none=allow_none)
+        options.append({"value": value, "label": projection.localized("Indisponible", "Unavailable")})
+    return SelectSelector({"mode": "dropdown", "options": options})
+
+
+def forecasts(hass, projection, scope, now):
+    state = hass.data.get(STATE_ENTRIES, {}).get(projection.entry.entry_id)
+    if state is None:
+        return
+    source, category = scope
+    for stream, phone in state.phones.items():
+        snapshot = phone.snapshot
+        if ((source is None or stream == source)
+                and snapshot.forecast_until is not None and now < snapshot.forecast_until
+                and (category is None or category in snapshot.categories)):
+            yield stream, phone
+
+
+def category_selection(config, scope, stream):
+    selected = config.get("category", ALL)
+    if selected in (ALL, NONE):
+        return scope[1] if selected == ALL else NONE if scope[1] is None else False
+    source, category = selected.split("/")
+    return category if source == stream and scope[1] in (None, category) else False
+
+
+def matches(config, scope, stream, category, alarm, mode, *, mode_known, category_known=True):
+    if scope[0] is not None and scope[0] != stream:
+        return False
+    selected = category_selection(config, scope, stream)
+    if selected is False or (selected is not None and (
+        not category_known or category != (None if selected == NONE else selected)
+    )):
+        return False
+    if (selected := config.get("alarm", ALL)) != ALL and selected != f"{stream}/{alarm}":
+        return False
+    selected = config.get("mode", ALL)
+    return selected == ALL or (mode_known and selected == (NONE if mode is None else f"{stream}/{mode}"))
+
+
+def active_mode(snapshot, category):
+    if category is None:
+        return True, None
+    if (row := snapshot.categories.get(category)) is None or row.configuration is None:
+        return False, None
+    config = row.configuration
+    return True, config["mode_id"] if config["enabled"] and config["mode_filtering"] else None
+
+
+def matches_forecast(config, scope, stream, snapshot, row):
+    known, mode = active_mode(snapshot, row.category_id)
+    return matches(config, scope, stream, row.category_id, row.alarm_id, mode, mode_known=known)
+
+
+def evaluate_window(hass, projection, scope, config, now):
+    """Prove existence, or coverage and absence for an explicitly shared category."""
+    entry_id = projection.entry.entry_id
+    if (scheduler := hass.data.get(SCHEDULERS, {}).get(entry_id)) is not None and not scheduler.loaded:
+        return False
+    end = now + as_delta(config["window"])
+    negative = config["type"] == "forecast_absent"
+    proved = False
+    for stream, phone in forecasts(hass, projection, scope, now):
+        snapshot = phone.snapshot
+        category = category_selection(config, scope, stream)
+        if category is False:
+            continue
+        lower = bisect_left(phone.by_target, now, key=lambda row: row.target_at)
+        for index in range(lower, len(phone.by_target)):
+            row = phone.by_target[index]
+            if row.target_at > end:
+                break
+            if matches_forecast(config, scope, stream, snapshot, row):
+                if negative:
+                    return False
+                if forecast_is_current(hass, entry_id, stream, snapshot, row):
+                    return True
+        if not negative or category not in snapshot.categories:
+            continue
+        if any(config.get(field, ALL).split("/")[0] not in (ALL, NONE, stream) for field in ("alarm", "mode")):
+            continue
+        known, _ = active_mode(snapshot, category)
+        if config.get("mode", ALL) != ALL and not known:
+            continue
+        # A snapshot can omit an in-progress crescendo whose first sound predates its window.
+        if snapshot.generated_at + MAX_SOUND_LEAD <= now and end < snapshot.forecast_end:
+            proved = True
+    return negative and proved

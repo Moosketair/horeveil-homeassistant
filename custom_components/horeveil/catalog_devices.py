@@ -8,6 +8,7 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from .const import DOMAIN, PAIRING_RUNTIME
+from .schedule_runtime import schedule_changed, schedule_invalidate
 
 
 def signal(entry_id):
@@ -236,6 +237,7 @@ class CatalogDevices:
         self._refresh_devices(stream)
         if catalog is not None:
             self._applied[stream] = catalog.digest, catalog.generation
+        schedule_changed(self.hass, self.entry.entry_id)
 
     def _refresh_devices(self, stream):
         self.prune(stream)
@@ -295,6 +297,7 @@ class CatalogDevices:
 
     @callback
     def publish(self, event, delivery):
+        schedule_invalidate(self.hass, self.entry.entry_id, event)
         self._global.async_publish(event, delivery)
         catalog = self.catalogs.get(event.stream_id)
         if catalog is not None and event.consent_generation == catalog.generation:

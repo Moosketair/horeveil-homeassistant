@@ -83,6 +83,9 @@ class StateReceiver:
         if projection := self._hass.data.get(STATE_ENTRIES, {}).get(entry_id):
             projection.update(stream, record)
 
+    def invalidate_route(self, grant):
+        self._project(grant["entry_id"], grant["stream_id"], None)
+
     async def async_restore(self, entry_id, active):
         routes = await self._routes.async_state_routes(entry_id, active)
         for pairing_id, stream in routes:

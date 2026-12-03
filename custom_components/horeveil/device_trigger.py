@@ -1,6 +1,7 @@
 """Native Horéveil automation triggers and catalogue selectors."""
 
 from collections import defaultdict
+from dataclasses import dataclass
 
 import probatio
 
@@ -9,7 +10,9 @@ from homeassistant.core import HassJob, callback
 from homeassistant.helpers import device_registry
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.selector import SelectSelector
+from homeassistant.util import dt as dt_util
 
+from . import advanced_automation as advanced
 from .catalog_devices import label_key, signal, unique_labels
 from .const import CATALOG_ENTRIES, DOMAIN
 from .realtime import ALARM_TYPES, EVENT_TYPES, event_uuid
@@ -32,10 +35,32 @@ def _choice(value):
     return value
 
 
-TRIGGER_SCHEMA = DEVICE_TRIGGER_BASE_SCHEMA.extend({
+_REALTIME_SCHEMA = DEVICE_TRIGGER_BASE_SCHEMA.extend({
     probatio.Required("type"): probatio.In(EVENT_TYPES),
     **{probatio.Optional(field): _choice for field in _ATTRIBUTES},
 })
+
+
+def _validate_type(kind):
+    forecast = kind in advanced.FORECAST_TYPES
+    fields = advanced.filters_schema(forecast=forecast) if kind != "after_nap" else {}
+    if kind != "at_target":
+        fields[probatio.Optional("offset")] = advanced.duration
+    return DEVICE_TRIGGER_BASE_SCHEMA.extend({
+        probatio.Required("type"): kind,
+        probatio.Optional("catch_up"): advanced.duration,
+        **fields,
+    })
+
+
+_ADVANCED_SCHEMAS = {kind: _validate_type(kind) for kind in (*advanced.FORECAST_TYPES, *advanced.REAL_TYPES)}
+
+
+def _validate(config):
+    return _ADVANCED_SCHEMAS.get(config.get("type"), _REALTIME_SCHEMA)(config)
+
+
+TRIGGER_SCHEMA = probatio.Schema(_validate)
 
 
 def _target(hass, device_id):
@@ -61,20 +86,26 @@ async def async_get_triggers(hass, device_id):
     if scope is None or device.disabled:
         return []
     stream, category = scope
-    if stream is not None:
-        catalogue = projection.catalogs.get(stream)
-        if catalogue is None or (category is not None and category not in catalogue.categories):
-            return []
+    kinds = []
+    catalogue = projection.catalogs.get(stream)
+    if stream is None or catalogue is not None and (category is None or category in catalogue.categories):
+        kinds.extend(_CATEGORY_TYPES if category is not None else EVENT_TYPES)
+        kinds.extend(kind for kind in advanced.REAL_TYPES if category is None or kind != "after_nap")
+    if any(advanced.forecasts(hass, projection, scope, dt_util.utcnow())):
+        kinds.extend(advanced.FORECAST_TYPES)
     return [{"platform": "device", "domain": DOMAIN, "device_id": device_id, "type": kind}
-            for kind in (_CATEGORY_TYPES if category is not None else EVENT_TYPES)]
+            for kind in kinds]
 
 
-def _options(projection, field, scope):
+def _options(projection, field, scope, sources=None):
     stream, category = scope
     kind = "mode" if field == "new_mode" else field
     labels = {}
     parents = {}
-    for source, catalog in projection.catalogs.items():
+    advanced_choices = sources is not None
+    if sources is None:
+        sources = projection.catalogs.items()
+    for source, catalog in sources:
         if stream is not None and source != stream:
             continue
         for item in getattr(catalog, _COLLECTIONS[field]).values():
@@ -100,18 +131,72 @@ def _options(projection, field, scope):
                     labels[key] = f"{labels[key]} · {suffix}"
 
     qualify(parents.get)
-    if stream is None and len(projection.catalogs) > 1:
+    if stream is None and (advanced_choices or len(projection.catalogs) > 1):
         qualify(lambda key: projection.phone_name(key[0]))
-    labels = unique_labels(labels, (projection.localized("Tous", "Any"),
-                                    projection.localized("Indisponible", "Unavailable")))
+    reserved = [projection.localized("Tous", "Any"), projection.localized("Indisponible", "Unavailable")]
+    if advanced_choices:
+        reserved.extend([projection.localized("Sans catégorie", "Uncategorized"),
+                         projection.localized("Aucun", "None")])
+    labels = unique_labels(labels, reserved)
     choices = [{"value": "/".join(key), "label": label} for key, label in labels.items()]
     return sorted(choices, key=lambda choice: (label_key(choice["label"]), choice["value"]))
+
+
+@dataclass(frozen=True, slots=True)
+class _ForecastChoice:
+    id: str
+    label: str | None
+    category_id: str | None = None
+
+
+@dataclass(slots=True)
+class _ForecastChoices:
+    categories: dict
+    alarms: dict
+    modes: dict
+
+
+def _forecast_choices(hass, projection, scope):
+    for stream, phone in advanced.forecasts(hass, projection, scope, dt_util.utcnow()):
+        snapshot = phone.snapshot
+        categories = {key: _ForecastChoice(key, row.label) for key, row in snapshot.categories.items()}
+        alarms = {row.alarm_id: _ForecastChoice(row.alarm_id, row.name, row.category_id)
+                  for row in snapshot.occurrences}
+        modes = {}
+        if (catalog := projection.catalogs.get(stream)) is not None and catalog.share_modes:
+            modes.update({key: _ForecastChoice(key, item.label, item.category_id)
+                          for key, item in catalog.modes.items() if item.category_id in categories})
+        for key, row in snapshot.categories.items():
+            if (config := row.configuration) is not None and (mode := config["mode_id"]) is not None:
+                modes.setdefault(mode, _ForecastChoice(mode, config["mode_label"], key))
+        yield stream, _ForecastChoices(categories, alarms, modes)
+
+
+def _advanced_fields(hass, projection, scope, config, *, forecast):
+    fields = {}
+    if config["type"] != "after_nap":
+        sources = list(_forecast_choices(hass, projection, scope) if forecast else projection.catalogs.items())
+        for field in advanced.FILTERS:
+            if field == "category" and scope[1] is not None:
+                continue
+            options = _options(projection, field, scope, sources)
+            fields[probatio.Optional(field, default=ALL)] = advanced.filter_field(
+                projection, config, field, options, allow_none=field == "category" or forecast and field == "mode",
+            )
+    return fields
 
 
 async def async_get_trigger_capabilities(hass, config):
     _, projection, scope = _target(hass, config["device_id"])
     if scope is None:
         return {}
+    kind = config["type"]
+    if kind in _ADVANCED_SCHEMAS:
+        fields = _advanced_fields(hass, projection, scope, config, forecast=kind in advanced.FORECAST_TYPES)
+        if kind != "at_target":
+            fields[probatio.Optional("offset", default={"hours": 0, "minutes": 0, "seconds": 0})] = advanced.DURATION
+        fields[probatio.Optional("catch_up")] = advanced.DURATION
+        return {"extra_fields": probatio.Schema(fields)}
     fields = {}
     for field in _fields(config["type"], scope[1]):
         options = [{"value": ALL, "label": projection.localized("Tous", "Any")}]
@@ -152,6 +237,10 @@ def _matches(projection, scope, config, event):
 
 
 async def async_attach_trigger(hass, config, action, trigger_info):
+    if config["type"] in _ADVANCED_SCHEMAS:
+        from .advanced_scheduler import async_attach
+
+        return await async_attach(hass, config, action, trigger_info)
     registry = device_registry.async_get(hass)
     device = registry.async_get(config["device_id"])
     job = HassJob(action)

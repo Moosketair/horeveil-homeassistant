@@ -363,6 +363,7 @@ class ReceiverTests(unittest.IsolatedAsyncioTestCase):
     async def start_receiver(self):
         self.hass = SimpleNamespace(
             directory=self.directory,
+            config=SimpleNamespace(path=lambda key: self.directory / key),
             data={},
             hooks={},
             listeners={},

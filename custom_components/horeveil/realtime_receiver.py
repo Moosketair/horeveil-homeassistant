@@ -436,6 +436,7 @@ class RealtimeReceiver:
     async def _retire(self, key, previous, stream, *, revoked=False):
         if previous is not None:
             self._project_catalog(previous, None)
+            self.states.invalidate_route(previous)
         try:
             await self._save_guard(key, {"stream_id": stream, "cursor": 0, "recent": []}, None)
         finally:

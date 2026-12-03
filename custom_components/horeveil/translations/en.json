@@ -91,17 +91,35 @@
       "nap_started": "Nap started",
       "nap_finished": "Nap finished",
       "nap_cancelled": "Nap cancelled",
-      "mode_changed": "Mode changed"
+      "mode_changed": "Mode changed",
+      "before_target": "Before the scheduled alarm target time",
+      "before_first_sound": "Before the scheduled first sound",
+      "at_target": "At the scheduled alarm target time",
+      "after_target": "After the scheduled alarm target time",
+      "after_ringing": "After ringing actually starts",
+      "after_dismissal": "After an alarm is deliberately dismissed",
+      "after_snooze": "After a confirmed snooze",
+      "after_nap": "After the nap countdown ends"
+    },
+    "condition_type": {
+      "forecast_present": "An alarm is scheduled within the specified time",
+      "forecast_absent": "No alarm is scheduled within the specified time"
     },
     "extra_fields": {
       "category": "Category",
       "alarm": "Alarm",
       "mode": "Active mode",
-      "new_mode": "New mode"
+      "new_mode": "New mode",
+      "offset": "Offset",
+      "catch_up": "Catch-up tolerance",
+      "window": "Search duration from now"
     },
     "extra_fields_descriptions": {
       "category": "To limit alarm and mode choices, select the category as the device. The lists here are independent, and incompatible filters never trigger the rule.",
-      "mode": "Category mode when the Android event occurred."
+      "mode": "Active mode reported by the trigger or condition source.",
+      "offset": "From 0 to 24 hours, with one-second precision.",
+      "catch_up": "From 0 to 24 hours. Leave blank or set to zero to skip missed deadlines.",
+      "window": "Uses the alarm target time. To check for absence, select a shared category with coverage for the requested window."
     }
   }
 }

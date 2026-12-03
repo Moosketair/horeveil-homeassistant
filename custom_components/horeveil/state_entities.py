@@ -13,6 +13,7 @@ from homeassistant.util import dt as dt_util
 
 from .calendar_event import DISPLAY_DURATION
 from .const import CATALOG_ENTRIES, DOMAIN, STATE_ENTRIES
+from .schedule_runtime import schedule_changed
 from .state_snapshot import RUNTIME_TTL
 
 UNKNOWN = (False, None, None)
@@ -36,6 +37,9 @@ class PhoneProjection:
     def __init__(self, snapshot, received):
         self.snapshot = snapshot
         self.received = received
+        self.by_target = tuple(sorted(snapshot.occurrences, key=lambda row: (row.target_at, row.occurrence_id)))
+        self.by_id = {row.occurrence_id: row for row in snapshot.occurrences}
+        self._forecast_indexes = {}
         self.rows = defaultdict(list)
         for row in snapshot.occurrences:
             if row.category_id is not None:
@@ -46,6 +50,21 @@ class PhoneProjection:
             identity: (rows, tuple(accumulate((row.target_at for row in rows), max)))
             for identity, rows in [(None, snapshot.occurrences), *self.rows.items()]
         }
+
+    def forecast_rows(self, clock, category, alarm):
+        rows = self.by_target if clock == "target_at" else self.snapshot.occurrences
+        if category is None and alarm is None:
+            return rows
+        if clock not in self._forecast_indexes:
+            by_category, by_alarm = defaultdict(list), defaultdict(list)
+            for row in rows:
+                by_category[row.category_id].append(row)
+                by_alarm[row.alarm_id].append(row)
+            self._forecast_indexes[clock] = by_category, by_alarm
+        categories, alarms = self._forecast_indexes[clock]
+        if alarm is not None:
+            return alarms.get(alarm, ())
+        return categories.get(None if category == "none" else category, ())
 
     def current(self, now):
         self.config = {identity: item.configuration for identity, item in self.snapshot.categories.items()}
@@ -226,6 +245,7 @@ class StateProjection:
         self._ensure_entities(stream)
         if stream not in self.phones:
             async_dispatcher_send(self.hass, self.signal(stream))
+        schedule_changed(self.hass, self.entry_id)
 
     @callback
     def invalidate(self):
