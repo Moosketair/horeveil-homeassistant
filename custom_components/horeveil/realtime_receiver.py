@@ -94,6 +94,7 @@ class RealtimeReceiver:
             raise
         if data is None:
             self._invalidate_catalogs()
+            self._project_state_routes({})
             return {}
         try:
             grants = data["grants"]
@@ -115,7 +116,15 @@ class RealtimeReceiver:
         except (KeyError, TypeError, ValueError):
             self._invalidate_catalogs()
             raise StoreReadError("invalid") from None
+        self._project_state_routes(grants)
         return grants
+
+    def _project_state_routes(self, grants):
+        # A grant whose projection is missing or unreadable still counts for global absence.
+        for entry_id, projection in self._hass.data.get(STATE_ENTRIES, {}).items():
+            projection.forecast_streams = frozenset(
+                grant["stream_id"] for grant in grants.values() if grant["entry_id"] == entry_id
+            )
 
     def _invalidate_catalogs(self):
         for projection in self._hass.data.get(CATALOG_ENTRIES, {}).values():

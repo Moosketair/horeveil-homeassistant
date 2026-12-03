@@ -129,20 +129,69 @@ def active_mode(snapshot, category):
 
 
 def matches_forecast(config, scope, stream, snapshot, row):
-    known, mode = active_mode(snapshot, row.category_id)
+    known, mode = (False, None) if config.get("mode", ALL) == ALL else active_mode(snapshot, row.category_id)
     return matches(config, scope, stream, row.category_id, row.alarm_id, mode, mode_known=known)
 
 
+def authorizes_continuation(config, scope, stream, snapshot, reference):
+    """Keep the original mode match while checking that its data remains authorized."""
+    known, _ = active_mode(snapshot, reference.category_id)
+    if config.get("mode", ALL) != ALL and not known:
+        return False
+    return matches(config | {"mode": ALL}, scope, stream, reference.category_id,
+                   reference.alarm_id, None, mode_known=False)
+
+
+def _condition_streams(hass, entry_id, scope, config):
+    streams = {scope[0]} if scope[0] is not None else set()
+    streams.update(value.split("/")[0] for field in FILTERS if "/" in (value := config.get(field, ALL)))
+    if len(streams) > 1:
+        return set()
+    if streams:
+        return streams
+    state = hass.data.get(STATE_ENTRIES, {}).get(entry_id)
+    return state.forecast_streams if state is not None else None
+
+
+def _covers_window(snapshot, category, mode, now, end):
+    if snapshot.forecast_end is None or end >= snapshot.forecast_end:
+        return False
+    if snapshot.targets is None:
+        return (category in snapshot.categories and (mode == ALL or active_mode(snapshot, category)[0])
+                and snapshot.generated_at + MAX_SOUND_LEAD <= now)
+    sources = snapshot.targets.coverage
+    if not sources or now < snapshot.generated_at:
+        return False
+    if category is None:
+        if snapshot.categories.keys() - sources.keys():
+            return False
+        requested = sources.keys()
+    else:
+        requested = (None if category == NONE else category,)
+    return all(
+        (lower := sources.get(source)) is not None and lower <= now
+        and (mode == ALL or active_mode(snapshot, source)[0])
+        for source in requested
+    )
+
+
 def evaluate_window(hass, projection, scope, config, now):
-    """Prove existence, or coverage and absence for an explicitly shared category."""
+    """Prove existence, or completeness and absence across every requested source."""
     entry_id = projection.entry.entry_id
     if (scheduler := hass.data.get(SCHEDULERS, {}).get(entry_id)) is not None and not scheduler.loaded:
         return False
     end = now + as_delta(config["window"])
     negative = config["type"] == "forecast_absent"
-    proved = False
+    streams = _condition_streams(hass, entry_id, scope, config) if negative else None
+    if negative and not streams:
+        return False
+    proved = set()
     for stream, phone in forecasts(hass, projection, scope, now):
+        if negative and stream not in streams:
+            continue
         snapshot = phone.snapshot
+        if snapshot.targets is not None and now < snapshot.generated_at:
+            continue
         category = category_selection(config, scope, stream)
         if category is False:
             continue
@@ -156,14 +205,6 @@ def evaluate_window(hass, projection, scope, config, now):
                     return False
                 if forecast_is_current(hass, entry_id, stream, snapshot, row):
                     return True
-        if not negative or category not in snapshot.categories:
-            continue
-        if any(config.get(field, ALL).split("/")[0] not in (ALL, NONE, stream) for field in ("alarm", "mode")):
-            continue
-        known, _ = active_mode(snapshot, category)
-        if config.get("mode", ALL) != ALL and not known:
-            continue
-        # A snapshot can omit an in-progress crescendo whose first sound predates its window.
-        if snapshot.generated_at + MAX_SOUND_LEAD <= now and end < snapshot.forecast_end:
-            proved = True
-    return negative and proved
+        if negative and _covers_window(snapshot, category, config.get("mode", ALL), now, end):
+            proved.add(stream)
+    return negative and streams == proved

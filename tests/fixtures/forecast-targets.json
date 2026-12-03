@@ -1,0 +1,559 @@
+{
+  "legacy_planned": {
+    "event": "horeveil_state",
+    "schema_version": 1,
+    "installation_id": "00000000-0000-4000-8000-000000000003",
+    "stream_id": "00000000-0000-4000-8000-000000000006",
+    "revision": 1,
+    "consent_generation": 1,
+    "generated_at": "2026-12-03T07:59:00Z",
+    "scope": [
+      "forecast"
+    ],
+    "phone_name": null,
+    "categories": [
+      {
+        "id": "00000000-0000-4000-8000-000000000001",
+        "label": null,
+        "configuration": null,
+        "runtime": null
+      }
+    ],
+    "forecast": {
+      "expires_at": "2027-02-01T07:59:00Z",
+      "window_end_exclusive": "2027-02-01T07:59:00Z",
+      "occurrences": [
+        {
+          "id": "00000000-0000-4000-8000-000000000002/2026-12-03",
+          "category_id": "00000000-0000-4000-8000-000000000001",
+          "name": null,
+          "sound_start": "2026-12-03T08:00:00Z",
+          "target_at": "2026-12-03T08:00:00Z"
+        }
+      ]
+    },
+    "nap": null,
+    "absences": null
+  },
+  "negotiated_planned": {
+    "event": "horeveil_state",
+    "schema_version": 2,
+    "installation_id": "00000000-0000-4000-8000-000000000003",
+    "stream_id": "00000000-0000-4000-8000-000000000006",
+    "revision": 1,
+    "consent_generation": 1,
+    "generated_at": "2026-12-03T07:59:00Z",
+    "scope": [
+      "forecast"
+    ],
+    "phone_name": null,
+    "categories": [
+      {
+        "id": "00000000-0000-4000-8000-000000000001",
+        "label": null,
+        "configuration": null,
+        "runtime": null
+      }
+    ],
+    "forecast": {
+      "expires_at": "2027-02-01T07:59:00Z",
+      "window_end_exclusive": "2027-02-01T07:59:00Z",
+      "occurrences": [
+        {
+          "id": "00000000-0000-4000-8000-000000000002/2026-12-03",
+          "category_id": "00000000-0000-4000-8000-000000000001",
+          "name": null,
+          "sound_start": "2026-12-03T08:00:00Z",
+          "target_at": "2026-12-03T08:00:00Z"
+        }
+      ]
+    },
+    "nap": null,
+    "absences": null,
+    "forecast_targets": {
+      "coverage": {
+        "sources": [
+          {
+            "category_id": "00000000-0000-4000-8000-000000000001",
+            "complete_from": "2026-12-03T07:59:00Z"
+          }
+        ]
+      },
+      "references": []
+    }
+  },
+  "passed": {
+    "event": "horeveil_state",
+    "schema_version": 2,
+    "installation_id": "00000000-0000-4000-8000-000000000003",
+    "stream_id": "00000000-0000-4000-8000-000000000006",
+    "revision": 2,
+    "consent_generation": 1,
+    "generated_at": "2026-12-03T08:01:00Z",
+    "scope": [
+      "forecast"
+    ],
+    "phone_name": null,
+    "categories": [
+      {
+        "id": "00000000-0000-4000-8000-000000000001",
+        "label": null,
+        "configuration": null,
+        "runtime": null
+      }
+    ],
+    "forecast": {
+      "expires_at": "2027-02-01T07:59:00Z",
+      "window_end_exclusive": "2027-02-01T07:59:00Z",
+      "occurrences": []
+    },
+    "nap": null,
+    "absences": null,
+    "forecast_targets": {
+      "coverage": {
+        "sources": [
+          {
+            "category_id": "00000000-0000-4000-8000-000000000001",
+            "complete_from": "2026-12-03T08:01:00Z"
+          }
+        ]
+      },
+      "references": [
+        {
+          "id": "00000000-0000-4000-8000-000000000002/2026-12-03",
+          "category_id": "00000000-0000-4000-8000-000000000001",
+          "target_at": "2026-12-03T08:00:00Z",
+          "expires_at": "2026-12-05T08:00:01Z",
+          "status": "passed"
+        }
+      ]
+    }
+  },
+  "unknown_after_gap": {
+    "event": "horeveil_state",
+    "schema_version": 2,
+    "installation_id": "00000000-0000-4000-8000-000000000003",
+    "stream_id": "00000000-0000-4000-8000-000000000006",
+    "revision": 2,
+    "consent_generation": 1,
+    "generated_at": "2026-12-03T08:01:00Z",
+    "scope": [
+      "forecast"
+    ],
+    "phone_name": null,
+    "categories": [
+      {
+        "id": "00000000-0000-4000-8000-000000000001",
+        "label": null,
+        "configuration": null,
+        "runtime": null
+      }
+    ],
+    "forecast": {
+      "expires_at": "2027-02-01T07:59:00Z",
+      "window_end_exclusive": "2027-02-01T07:59:00Z",
+      "occurrences": []
+    },
+    "nap": null,
+    "absences": null,
+    "forecast_targets": {
+      "coverage": {
+        "sources": [
+          {
+            "category_id": "00000000-0000-4000-8000-000000000001",
+            "complete_from": "2026-12-03T08:01:00Z"
+          }
+        ]
+      },
+      "references": [
+        {
+          "id": "00000000-0000-4000-8000-000000000002/2026-12-03",
+          "category_id": "00000000-0000-4000-8000-000000000001",
+          "target_at": "2026-12-03T08:00:00Z",
+          "expires_at": "2026-12-05T08:00:01Z",
+          "status": "undetermined"
+        }
+      ]
+    }
+  },
+  "before_moved": {
+    "event": "horeveil_state",
+    "schema_version": 2,
+    "installation_id": "00000000-0000-4000-8000-000000000003",
+    "stream_id": "00000000-0000-4000-8000-000000000006",
+    "revision": 2,
+    "consent_generation": 1,
+    "generated_at": "2026-12-03T07:59:30Z",
+    "scope": [
+      "forecast"
+    ],
+    "phone_name": null,
+    "categories": [
+      {
+        "id": "00000000-0000-4000-8000-000000000001",
+        "label": null,
+        "configuration": null,
+        "runtime": null
+      }
+    ],
+    "forecast": {
+      "expires_at": "2027-02-01T07:59:00Z",
+      "window_end_exclusive": "2027-02-01T07:59:00Z",
+      "occurrences": [
+        {
+          "id": "00000000-0000-4000-8000-000000000002/2026-12-03",
+          "category_id": "00000000-0000-4000-8000-000000000001",
+          "name": null,
+          "sound_start": "2026-12-03T08:05:00Z",
+          "target_at": "2026-12-03T08:05:00Z"
+        }
+      ]
+    },
+    "nap": null,
+    "absences": null,
+    "forecast_targets": {
+      "coverage": {
+        "sources": [
+          {
+            "category_id": "00000000-0000-4000-8000-000000000001",
+            "complete_from": "2026-12-03T07:59:30Z"
+          }
+        ]
+      },
+      "references": [
+        {
+          "id": "00000000-0000-4000-8000-000000000002/2026-12-03",
+          "category_id": "00000000-0000-4000-8000-000000000001",
+          "target_at": "2026-12-03T08:00:00Z",
+          "expires_at": "2026-12-05T08:00:01Z",
+          "status": "moved"
+        }
+      ]
+    }
+  },
+  "before_skipped": {
+    "event": "horeveil_state",
+    "schema_version": 2,
+    "installation_id": "00000000-0000-4000-8000-000000000003",
+    "stream_id": "00000000-0000-4000-8000-000000000006",
+    "revision": 2,
+    "consent_generation": 1,
+    "generated_at": "2026-12-03T07:59:30Z",
+    "scope": [
+      "forecast"
+    ],
+    "phone_name": null,
+    "categories": [
+      {
+        "id": "00000000-0000-4000-8000-000000000001",
+        "label": null,
+        "configuration": null,
+        "runtime": null
+      }
+    ],
+    "forecast": {
+      "expires_at": "2027-02-01T07:59:00Z",
+      "window_end_exclusive": "2027-02-01T07:59:00Z",
+      "occurrences": []
+    },
+    "nap": null,
+    "absences": null,
+    "forecast_targets": {
+      "coverage": {
+        "sources": [
+          {
+            "category_id": "00000000-0000-4000-8000-000000000001",
+            "complete_from": "2026-12-03T07:59:30Z"
+          }
+        ]
+      },
+      "references": [
+        {
+          "id": "00000000-0000-4000-8000-000000000002/2026-12-03",
+          "category_id": "00000000-0000-4000-8000-000000000001",
+          "target_at": "2026-12-03T08:00:00Z",
+          "expires_at": "2026-12-05T08:00:01Z",
+          "status": "cancelled"
+        }
+      ]
+    }
+  },
+  "before_ineligible": {
+    "event": "horeveil_state",
+    "schema_version": 2,
+    "installation_id": "00000000-0000-4000-8000-000000000003",
+    "stream_id": "00000000-0000-4000-8000-000000000006",
+    "revision": 2,
+    "consent_generation": 1,
+    "generated_at": "2026-12-03T07:59:30Z",
+    "scope": [
+      "forecast"
+    ],
+    "phone_name": null,
+    "categories": [
+      {
+        "id": "00000000-0000-4000-8000-000000000001",
+        "label": null,
+        "configuration": null,
+        "runtime": null
+      }
+    ],
+    "forecast": {
+      "expires_at": "2027-02-01T07:59:00Z",
+      "window_end_exclusive": "2027-02-01T07:59:00Z",
+      "occurrences": []
+    },
+    "nap": null,
+    "absences": null,
+    "forecast_targets": {
+      "coverage": {
+        "sources": [
+          {
+            "category_id": "00000000-0000-4000-8000-000000000001",
+            "complete_from": "2026-12-03T07:59:30Z"
+          }
+        ]
+      },
+      "references": [
+        {
+          "id": "00000000-0000-4000-8000-000000000002/2026-12-03",
+          "category_id": "00000000-0000-4000-8000-000000000001",
+          "target_at": "2026-12-03T08:00:00Z",
+          "expires_at": "2026-12-05T08:00:01Z",
+          "status": "ineligible"
+        }
+      ]
+    }
+  },
+  "progressive_armed": {
+    "event": "horeveil_state",
+    "schema_version": 2,
+    "installation_id": "00000000-0000-4000-8000-000000000003",
+    "stream_id": "00000000-0000-4000-8000-000000000006",
+    "revision": 1,
+    "consent_generation": 1,
+    "generated_at": "2026-12-03T07:30:00Z",
+    "scope": [
+      "forecast"
+    ],
+    "phone_name": null,
+    "categories": [
+      {
+        "id": "00000000-0000-4000-8000-000000000001",
+        "label": null,
+        "configuration": null,
+        "runtime": null
+      }
+    ],
+    "forecast": {
+      "expires_at": "2027-02-01T07:59:00Z",
+      "window_end_exclusive": "2027-02-01T07:59:00Z",
+      "occurrences": [
+        {
+          "id": "00000000-0000-4000-8000-000000000002/2026-12-03",
+          "category_id": "00000000-0000-4000-8000-000000000001",
+          "name": null,
+          "sound_start": "2026-12-03T07:45:00Z",
+          "target_at": "2026-12-03T08:00:00Z"
+        }
+      ]
+    },
+    "nap": null,
+    "absences": null,
+    "forecast_targets": {
+      "coverage": {
+        "sources": [
+          {
+            "category_id": "00000000-0000-4000-8000-000000000001",
+            "complete_from": "2026-12-03T07:45:00Z"
+          }
+        ]
+      },
+      "references": []
+    }
+  },
+  "early_stop": {
+    "event": "horeveil_state",
+    "schema_version": 2,
+    "installation_id": "00000000-0000-4000-8000-000000000003",
+    "stream_id": "00000000-0000-4000-8000-000000000006",
+    "revision": 2,
+    "consent_generation": 1,
+    "generated_at": "2026-12-03T07:50:00Z",
+    "scope": [
+      "forecast"
+    ],
+    "phone_name": null,
+    "categories": [
+      {
+        "id": "00000000-0000-4000-8000-000000000001",
+        "label": null,
+        "configuration": null,
+        "runtime": null
+      }
+    ],
+    "forecast": {
+      "expires_at": "2027-02-01T07:59:00Z",
+      "window_end_exclusive": "2027-02-01T07:59:00Z",
+      "occurrences": []
+    },
+    "nap": null,
+    "absences": null,
+    "forecast_targets": {
+      "coverage": {
+        "sources": [
+          {
+            "category_id": "00000000-0000-4000-8000-000000000001",
+            "complete_from": "2026-12-03T08:00:00.001Z"
+          }
+        ]
+      },
+      "references": [
+        {
+          "id": "00000000-0000-4000-8000-000000000002/2026-12-03",
+          "category_id": "00000000-0000-4000-8000-000000000001",
+          "target_at": "2026-12-03T08:00:00Z",
+          "expires_at": "2026-12-05T08:00:01Z",
+          "status": "pending"
+        }
+      ]
+    }
+  },
+  "withdrawn": {
+    "event": "horeveil_state",
+    "schema_version": 2,
+    "installation_id": "00000000-0000-4000-8000-000000000003",
+    "stream_id": "00000000-0000-4000-8000-000000000006",
+    "revision": 2,
+    "consent_generation": 2,
+    "generated_at": "2026-12-03T07:59:30Z",
+    "scope": [
+      "forecast"
+    ],
+    "phone_name": null,
+    "categories": [],
+    "forecast": {
+      "expires_at": "2027-02-01T07:59:00Z",
+      "window_end_exclusive": "2027-02-01T07:59:00Z",
+      "occurrences": []
+    },
+    "nap": null,
+    "absences": null,
+    "forecast_targets": {
+      "coverage": {
+        "sources": []
+      },
+      "references": []
+    }
+  },
+  "complete_empty": {
+    "event": "horeveil_state",
+    "schema_version": 2,
+    "installation_id": "00000000-0000-4000-8000-000000000003",
+    "stream_id": "00000000-0000-4000-8000-000000000006",
+    "revision": 1,
+    "consent_generation": 1,
+    "generated_at": "2026-12-03T07:59:00Z",
+    "scope": [
+      "forecast"
+    ],
+    "phone_name": null,
+    "categories": [
+      {
+        "id": "00000000-0000-4000-8000-000000000001",
+        "label": null,
+        "configuration": null,
+        "runtime": null
+      }
+    ],
+    "forecast": {
+      "expires_at": "2027-02-01T07:59:00Z",
+      "window_end_exclusive": "2027-02-01T07:59:00Z",
+      "occurrences": []
+    },
+    "nap": null,
+    "absences": null,
+    "forecast_targets": {
+      "coverage": {
+        "sources": [
+          {
+            "category_id": "00000000-0000-4000-8000-000000000001",
+            "complete_from": "2026-12-03T07:59:00Z"
+          },
+          {
+            "category_id": null,
+            "complete_from": "2026-12-03T07:59:00Z"
+          }
+        ]
+      },
+      "references": []
+    }
+  },
+  "unreadable_empty": {
+    "event": "horeveil_state",
+    "schema_version": 2,
+    "installation_id": "00000000-0000-4000-8000-000000000003",
+    "stream_id": "00000000-0000-4000-8000-000000000006",
+    "revision": 1,
+    "consent_generation": 1,
+    "generated_at": "2026-12-03T07:59:00Z",
+    "scope": [
+      "forecast"
+    ],
+    "phone_name": null,
+    "categories": [],
+    "forecast": null,
+    "nap": null,
+    "absences": null,
+    "forecast_targets": {
+      "coverage": {
+        "sources": [
+          {
+            "category_id": null,
+            "complete_from": null
+          }
+        ]
+      },
+      "references": []
+    }
+  },
+  "expired_reference": {
+    "event": "horeveil_state",
+    "schema_version": 2,
+    "installation_id": "00000000-0000-4000-8000-000000000003",
+    "stream_id": "00000000-0000-4000-8000-000000000006",
+    "revision": 3,
+    "consent_generation": 1,
+    "generated_at": "2026-12-05T08:00:01Z",
+    "scope": [
+      "forecast"
+    ],
+    "phone_name": null,
+    "categories": [
+      {
+        "id": "00000000-0000-4000-8000-000000000001",
+        "label": null,
+        "configuration": null,
+        "runtime": null
+      }
+    ],
+    "forecast": {
+      "expires_at": "2027-02-01T07:59:00Z",
+      "window_end_exclusive": "2027-02-01T07:59:00Z",
+      "occurrences": []
+    },
+    "nap": null,
+    "absences": null,
+    "forecast_targets": {
+      "coverage": {
+        "sources": [
+          {
+            "category_id": "00000000-0000-4000-8000-000000000001",
+            "complete_from": "2026-12-05T08:00:01Z"
+          }
+        ]
+      },
+      "references": []
+    }
+  }
+}

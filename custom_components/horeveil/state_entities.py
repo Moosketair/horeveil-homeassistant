@@ -13,7 +13,7 @@ from homeassistant.util import dt as dt_util
 
 from .calendar_event import DISPLAY_DURATION
 from .const import CATALOG_ENTRIES, DOMAIN, STATE_ENTRIES
-from .schedule_runtime import schedule_changed
+from .schedule_runtime import schedule_changed, schedule_forget_targets
 from .state_snapshot import RUNTIME_TTL
 
 UNKNOWN = (False, None, None)
@@ -40,6 +40,7 @@ class PhoneProjection:
         self.by_target = tuple(sorted(snapshot.occurrences, key=lambda row: (row.target_at, row.occurrence_id)))
         self.by_id = {row.occurrence_id: row for row in snapshot.occurrences}
         self._forecast_indexes = {}
+        self.target_metadata = {}
         self.rows = defaultdict(list)
         for row in snapshot.occurrences:
             if row.category_id is not None:
@@ -200,6 +201,7 @@ class StateProjection:
         self.hass = hass
         self.entry_id = entry_id
         self.phones = {}
+        self.forecast_streams = None
         self._platforms = {}
         self._pending = set()
         self._timer = None
@@ -239,6 +241,11 @@ class StateProjection:
             if current is None:
                 return
             self.phones.pop(stream)
+        if current is not None and current.snapshot.targets is not None and (
+            stream not in self.phones or snapshot.targets is None or snapshot.forecast_until is None
+            or snapshot.generation != current.snapshot.generation
+        ):
+            schedule_forget_targets(self.hass, self.entry_id, stream)
         if self.devices is not None:
             self.devices.update_states(stream, self.phones[stream].snapshot if stream in self.phones else None)
         self._refresh()
@@ -249,6 +256,7 @@ class StateProjection:
 
     @callback
     def invalidate(self):
+        self.forecast_streams = None
         for stream in tuple(self.phones):
             self.update(stream, None)
 

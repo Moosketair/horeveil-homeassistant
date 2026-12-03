@@ -15,6 +15,8 @@ RUNTIME_TTL = timedelta(minutes=5)
 MAX_HORIZON = timedelta(days=90)
 MAX_CIVIL_WINDOW = timedelta(days=91)
 MAX_SOUND_LEAD = timedelta(days=1)
+TARGET_RETENTION = timedelta(hours=48, seconds=1)
+_TARGET_STATUSES = frozenset({"pending", "passed", "cancelled", "moved", "ineligible", "undetermined"})
 SCOPES = frozenset({"configuration", "forecast", "runtime", "absences", "labels", "phone_name"})
 KINDS = frozenset({"holiday", "rtt", "rest", "other"})
 _STAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?Z")
@@ -96,6 +98,25 @@ class StateOccurrence:
 
 
 @dataclass(frozen=True, slots=True)
+class TargetReference:
+    occurrence_id: str
+    category_id: str | None
+    target_at: datetime
+    expires_at: datetime
+    status: str
+
+    @property
+    def alarm_id(self) -> str:
+        return self.occurrence_id.partition("/")[0]
+
+
+@dataclass(frozen=True, slots=True)
+class ForecastTargets:
+    coverage: dict[str | None, datetime | None] | None
+    references: dict[tuple[str, str | None, datetime], TargetReference]
+
+
+@dataclass(frozen=True, slots=True)
 class StateAbsence:
     id: str
     kind: str
@@ -122,6 +143,8 @@ class StateSnapshot:
     periods: tuple[StateAbsence, ...]
     digest: str
     forecast_end: datetime | None = None
+    targets: ForecastTargets | None = None
+    target_epoch: int | None = None  # Local continuity barrier from the durable receiver guard.
 
 
 def _category(row, scope, generated):
@@ -149,22 +172,76 @@ def _category(row, scope, generated):
     return StateCategory(identity, _label(row["label"], labels), configuration, runtime)
 
 
-def _occurrence(row, category_ids, labels, generated, end):
-    _object(row, "id", "category_id", "name", "sound_start", "target_at")
-    if not isinstance(row["id"], str):
+def _occurrence_id(value):
+    if not isinstance(value, str):
         raise ValueError
-    identity, _, nominal = row["id"].partition("/")
+    identity, _, nominal = value.partition("/")
     event_uuid(identity)
     if not _DAY.fullmatch(nominal):
         raise ValueError
     date.fromisoformat(nominal)
-    category = None if row["category_id"] is None else event_uuid(row["category_id"])
+    return value
+
+
+def _source(value, category_ids):
+    if value is None:
+        return None
+    identity = event_uuid(value)
+    if identity not in category_ids:
+        raise ValueError
+    return identity
+
+
+def _occurrence(row, category_ids, labels, generated, end):
+    _object(row, "id", "category_id", "name", "sound_start", "target_at")
+    identity = _occurrence_id(row["id"])
+    category = _source(row["category_id"], category_ids)
     sound, target = _date(row["sound_start"]), _date(row["target_at"])
-    if (category is not None and category not in category_ids
-            or not sound < end or target < max(sound, generated)
+    if (not sound < end or target < max(sound, generated)
             or target - sound > MAX_SOUND_LEAD):
         raise ValueError
-    return StateOccurrence(row["id"], category, _label(row["name"], labels), sound, target)
+    return StateOccurrence(identity, category, _label(row["name"], labels), sound, target)
+
+
+def _forecast_targets(data, scope, categories, generated, forecast_end, occurrences):
+    _object(data, "coverage", "references")
+    coverage = data["coverage"]
+    sources = None
+    if "forecast" in scope:
+        sources = {}
+        for row in _list(_object(coverage, "sources")["sources"], 1025):
+            _object(row, "category_id", "complete_from")
+            source = _source(row["category_id"], categories)
+            lower = None if row["complete_from"] is None else _date(row["complete_from"])
+            if source in sources or lower is not None and (
+                forecast_end is None or not generated <= lower < forecast_end
+            ):
+                raise ValueError
+            sources[source] = lower
+    elif coverage is not None:
+        raise ValueError
+    rows = _list(data["references"], 2048)
+    if rows and (forecast_end is None or sources is None):
+        raise ValueError
+    upcoming = {(row.occurrence_id, row.category_id, row.target_at) for row in occurrences}
+    references = {}
+    for row in rows:
+        _object(row, "id", "category_id", "target_at", "expires_at", "status")
+        identity = _occurrence_id(row["id"])
+        source = _source(row["category_id"], categories)
+        target, expires = _date(row["target_at"]), _date(row["expires_at"])
+        status = _enum(row["status"], _TARGET_STATUSES)
+        key = identity, source, target
+        if (key in upcoming or key in references or source not in sources
+                or expires - target != TARGET_RETENTION or expires <= generated
+                or target - generated > MAX_SOUND_LEAD
+                or status == "pending" and target <= generated
+                or status == "passed" and target > generated):
+            raise ValueError
+        references[key] = TargetReference(*key, expires, status)
+    if sources is not None and any(row.category_id not in sources for row in occurrences):
+        raise ValueError
+    return ForecastTargets(sources, references)
 
 
 def _absence(row, category_ids, labels, generated):
@@ -200,12 +277,14 @@ def decode_state(body: bytes) -> StateSnapshot:
     if len(body) > MAX_STATE_BODY:
         raise ValueError
     try:
-        payload = _object(json.loads(body.decode("utf-8"), object_pairs_hook=_pairs),
-                          "event", "schema_version", "installation_id", "stream_id", "revision",
+        payload = json.loads(body.decode("utf-8"), object_pairs_hook=_pairs)
+        version = payload.get("schema_version") if isinstance(payload, dict) else None
+        if type(version) is not int or version not in (1, 2):
+            raise ValueError
+        _object(payload, "event", "schema_version", "installation_id", "stream_id", "revision",
                           "consent_generation", "generated_at", "scope", "phone_name", "categories",
-                          "forecast", "nap", "absences")
-        if (payload["event"] != "horeveil_state" or type(payload["schema_version"]) is not int
-                or payload["schema_version"] != 1 or not positive_number(payload["revision"])
+                          "forecast", "nap", "absences", *(("forecast_targets",) if version == 2 else ()))
+        if (payload["event"] != "horeveil_state" or not positive_number(payload["revision"])
                 or not positive_number(payload["consent_generation"])):
             raise ValueError
         generated = _date(payload["generated_at"])
@@ -224,6 +303,8 @@ def decode_state(body: bytes) -> StateSnapshot:
             payload, scope, "forecast", "occurrences", 20_000,
             lambda row, end: _occurrence(row, ids, labels, generated, end), generated, forecast=True,
         )
+        targets = (_forecast_targets(payload["forecast_targets"], scope, ids, generated, forecast_end, occurrences)
+                   if version == 2 else None)
         absences_until, _, periods = _window(payload, scope, "absences", "periods", 1024,
                                             lambda row, _: _absence(row, ids, labels, generated), generated)
         if (len({item.occurrence_id for item in occurrences}) != len(occurrences)
@@ -247,7 +328,7 @@ def decode_state(body: bytes) -> StateSnapshot:
             _label(payload["phone_name"], "phone_name" in scope, 1024), categories, forecast_until,
             tuple(sorted(occurrences, key=lambda row: (row.sound_start, row.occurrence_id))),
             nap, absences_until, tuple(sorted(periods, key=lambda row: (row.starts_at, row.id))),
-            sha256(body).hexdigest(), forecast_end,
+            sha256(body).hexdigest(), forecast_end, targets,
         )
     except (ValueError, RecursionError, OverflowError):
         raise ValueError("Invalid state projection") from None

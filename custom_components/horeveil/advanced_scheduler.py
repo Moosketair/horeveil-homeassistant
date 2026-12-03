@@ -1,7 +1,7 @@
 """Schedule local Horéveil deadlines with one native timer per receiver entry."""
 
 import asyncio
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
@@ -23,6 +23,7 @@ from .const import CATALOG_ENTRIES, EVENT_RECEIVERS, STATE_ENTRIES
 from .device_trigger import _target
 from .realtime import event_uuid
 from .schedule_runtime import READY, SCHEDULERS, schedule_store
+from .state_snapshot import TARGET_RETENTION
 from .storage import StoreReadError, async_load_store
 
 _LOG = logging.getLogger(__name__)
@@ -63,6 +64,63 @@ class Due:
     stream: str
     at: datetime
     data: dict
+    generation: int | None = None
+    target_epoch: int | None = None
+
+
+def _target_metadata(phone, row):
+    if (item := phone.target_metadata.get(row)) is None:
+        target = row.target_at.isoformat()
+        sound = getattr(row, "sound_start", None)
+        item = _key(row.occurrence_id, row.category_id, target), [target, sound.isoformat() if sound else None]
+        phone.target_metadata[row] = item
+    return item
+
+
+def _pack_arms(document):
+    """Share wire rows between rules while keeping their arm membership separate."""
+    if not (arms := document.get("target_arms")):
+        return document
+    rows = []
+    indexes = {}
+    packed = {}
+    for key, (stream, generation, epoch, suspended, members) in arms.items():
+        ids = []
+        for identity, pair in members.items():
+            row = (stream, generation, epoch, identity, *pair)
+            index = indexes.get(row)
+            if index is None:
+                index = indexes[row] = len(rows)
+                rows.append(list(row))
+            ids.append(index)
+        packed[key] = [stream, generation, epoch, suspended, ids]
+    return document | {"target_arms": packed, "target_rows": rows}
+
+
+def _unpack_arms(document):
+    rows = document.get("target_rows", [])
+    for stream, generation, epoch, identity, target, sound in rows:
+        event_uuid(stream)
+        if (type(generation) is not int or generation <= 0 or type(epoch) is not int or epoch <= 0
+                or not isinstance(identity, str) or len(identity) != 64
+                or not timedelta(0) <= _read_time(target) - _read_time(sound) <= advanced.DAY):
+            raise ValueError
+    arms = {}
+    for key, (stream, generation, epoch, suspended, indexes) in document.get("target_arms", {}).items():
+        event_uuid(stream)
+        if (type(generation) is not int or generation <= 0 or type(epoch) is not int or epoch <= 0
+                or type(suspended) is not bool or not indexes or not isinstance(indexes, list)):
+            raise ValueError
+        members = {}
+        for index in indexes:
+            if type(index) is not int or not 0 <= index < len(rows):
+                raise ValueError
+            row = rows[index]
+            if row[:3] != [stream, generation, epoch] or row[3] in members:
+                raise ValueError
+            members[row[3]] = row[4:]
+        arms[key] = [stream, generation, epoch, suspended, members]
+    return arms
 
 
 def _record_is_authorized(projection, event):
@@ -112,6 +170,8 @@ class Scheduler:
         self.retried = False
         self.dirty = False
         self.known = {}
+        self.target_arms = {}
+        self.target_resets = set()
         self.spent = {}
         self.events = {}
         self.incoming = {}
@@ -256,6 +316,9 @@ class Scheduler:
             if category is False or source not in (advanced.ALL, stream):
                 continue
             snapshot = phone.snapshot
+            if snapshot.targets is not None and snapshot.generated_at > now:
+                next_times.append(snapshot.generated_at)
+                continue
             known_key = f"{binding.key}/{_key(stream)}"
             since = now
             recover = {}
@@ -300,7 +363,7 @@ class Scheduler:
                         "occurrence_id": row.occurrence_id, "alarm_id": row.alarm_id,
                         "category_id": row.category_id, "target_at": row.target_at.isoformat(),
                         "sound_start": row.sound_start.isoformat(),
-                    })
+                    }, snapshot.generation if snapshot.targets is not None else None, snapshot.target_epoch)
             if first is not None:
                 binding.armed[stream] = (snapshot.generation, future)
                 next_times.append(first)
@@ -309,6 +372,74 @@ class Scheduler:
                     snapshot.digest, since.isoformat(), snapshot.forecast_until.isoformat(),
                     {key: at.isoformat() for key, at in future.items()}, snapshot.generation,
                 ]
+            if binding.kind == "after_target" and snapshot.target_epoch is not None:
+                yield from self._continued_due(
+                    binding, scope, stream, phone, rows, old, now, next_times, known_key,
+                )
+
+    def _continued_due(self, binding, scope, stream, phone, rows, watched, now, next_times, known_key):
+        snapshot = phone.snapshot
+        previous = self.target_arms.get(known_key)
+        identity = [stream, snapshot.generation, snapshot.target_epoch]
+        armed = previous[4] if previous is not None and previous[:3] == identity else {}
+        suspended = bool(previous and previous[3])
+        retained = {}
+        generation, live = binding.armed.get(stream, (snapshot.generation, {}))
+        next_due = None
+        category = advanced.category_selection(binding.config, scope, stream)
+        needs_filter = (binding.config.get("mode", advanced.ALL) != advanced.ALL
+                        or category is not None and binding.config.get("alarm", advanced.ALL) != advanced.ALL)
+        for ref in snapshot.targets.references.values():
+            if (ref.status not in {"pending", "passed"} or now >= ref.expires_at
+                    or not advanced.authorizes_continuation(binding.config, scope, stream, snapshot, ref)):
+                continue
+            key, _ = _target_metadata(phone, ref)
+            if key not in armed:
+                continue
+            target, sound = armed[key]
+            at = ref.target_at + binding.offset
+            spent = _key(binding.key, snapshot.installation_id, ref.occurrence_id)
+            if spent in self.spent or at >= min(snapshot.forecast_until, ref.expires_at):
+                continue
+            if self.superseded(stream, snapshot, ref):
+                if at > now or not suspended and now - at <= binding.tolerance:
+                    retained[key] = armed[key]
+                continue
+            if at > now:
+                retained[key] = armed[key]
+                live[key] = at
+                next_due = at if next_due is None else min(next_due, at)
+            elif ((watched.get(key, watched.get(spent)) == at and now - at <= advanced.NORMAL_LATENESS)
+                  or not suspended and binding.tolerance and now - at <= binding.tolerance):
+                yield Due(spent, binding, stream, at, {
+                    "occurrence_id": ref.occurrence_id, "alarm_id": ref.alarm_id,
+                    "category_id": ref.category_id, "target_at": target, "sound_start": sound,
+                }, snapshot.generation, snapshot.target_epoch)
+        start = bisect_left(rows, now - binding.offset, key=lambda row: row.target_at)
+        for index in range(start, len(rows)):
+            row = rows[index]
+            at = row.target_at + binding.offset
+            if at >= snapshot.forecast_until:
+                break
+            if needs_filter and not advanced.matches_forecast(binding.config, scope, stream, snapshot, row):
+                continue
+            if row.target_at > now + advanced.DAY:
+                next_times.append(row.target_at - advanced.DAY)
+                break
+            key, pair = _target_metadata(phone, row)
+            if self.superseded(stream, snapshot, row):
+                if key in armed and at > now:
+                    retained[key] = armed[key]
+            elif at > now:
+                retained[key] = pair
+        if live:
+            binding.armed[stream] = (generation, live)
+        if next_due is not None:
+            next_times.append(next_due)
+        if retained:
+            self.target_arms[known_key] = [*identity, False, retained]
+        else:
+            self.target_arms.pop(known_key, None)
 
     def superseded(self, stream, snapshot, row):
         if not (self.skips or self.incoming_skips):
@@ -317,18 +448,37 @@ class Scheduler:
         change = self.incoming_skips.get(key) or self.skips.get(key)
         return change is not None and snapshot.generated_at <= _read_time(change[0])
 
-    def _current_forecast(self, due, projection, scope, now):
+    def _current_forecast_data(self, due, scope, now):
         state = self.hass.data.get(STATE_ENTRIES, {}).get(self.entry_id)
         phone = state.phones.get(due.stream) if state else None
         if phone is None:
-            return False
+            return None
         snapshot = phone.snapshot
         row = phone.by_id.get(due.data["occurrence_id"])
         clock, sign = advanced.FORECAST_TYPES[due.binding.kind]
-        return (snapshot.forecast_until is not None and now < snapshot.forecast_until and row is not None
+        if due.generation is not None:
+            if (due.stream in self.target_resets or snapshot.targets is None or snapshot.generation != due.generation
+                    or snapshot.target_epoch != due.target_epoch
+                    or now < snapshot.generated_at or snapshot.forecast_until is None or now >= snapshot.forecast_until):
+                return None
+            identity = due.data["occurrence_id"], due.data["category_id"], _read_time(due.data["target_at"])
+            if row is None or (row.occurrence_id, row.category_id, row.target_at) != identity:
+                if due.binding.kind != "after_target" or due.target_epoch is None:
+                    return None
+                row = snapshot.targets.references.get(identity)
+                if (row is not None and row.status in {"pending", "passed"} and now < row.expires_at
+                        and row.target_at + due.binding.offset == due.at
+                        and not self.superseded(due.stream, snapshot, row)
+                        and advanced.authorizes_continuation(due.binding.config, scope, due.stream, snapshot, row)):
+                    return due.data
+                return None
+        if (snapshot.forecast_until is not None and now < snapshot.forecast_until and row is not None
                 and getattr(row, clock) + due.binding.offset * sign == due.at
                 and not self.superseded(due.stream, snapshot, row)
-                and advanced.matches_forecast(due.binding.config, scope, due.stream, snapshot, row))
+                and advanced.matches_forecast(due.binding.config, scope, due.stream, snapshot, row)):
+            return due.data | {"category_id": row.category_id, "target_at": row.target_at.isoformat(),
+                               "sound_start": row.sound_start.isoformat()}
+        return None
 
     def _event_due(self, bindings, projection, now, next_times):
         for key, event in tuple(self.events.items()):
@@ -362,8 +512,10 @@ class Scheduler:
         document = await async_load_store(self.store)
         if document is None:
             self.known, self.spent, self.events, self.skips = {}, {}, {}, {}
+            self.target_arms = {}
         else:
-            if document.keys() != {"known", "spent", "events", "skips"}:
+            fields = {"known", "spent", "events", "skips"}
+            if document.keys() not in (fields, fields | {"target_arms", "target_rows"}):
                 raise ValueError
             for digest, since, expires, predicted, generation in document["known"].values():
                 if not isinstance(digest, str) or len(digest) != 64 or type(generation) is not int or generation <= 0:
@@ -389,7 +541,43 @@ class Scheduler:
                     raise ValueError
             self.known, self.spent, self.events = document["known"], document["spent"], document["events"]
             self.skips = document["skips"]
+            self.target_arms = _unpack_arms(document)
         self.loaded = True
+
+    async def _save_document(self, document):
+        stored = _pack_arms(document)
+        await self.store.async_save(stored)
+        if self.hass.is_stopping or await async_load_store(self.store) != stored:
+            raise StoreReadError("indeterminate")
+
+    def _prune_target_arms(self, now, resets, target_resets):
+        state = self.hass.data.get(STATE_ENTRIES, {}).get(self.entry_id)
+        confirmed = {}
+        for key, (stream, generation, epoch, suspended, arms) in tuple(self.target_arms.items()):
+            phone = state.phones.get(stream) if state else None
+            snapshot = phone.snapshot if phone is not None else None
+            if (stream in target_resets or snapshot is None or snapshot.targets is None or snapshot.generation != generation
+                    or snapshot.target_epoch != epoch
+                    or snapshot.forecast_until is None or now >= snapshot.forecast_until):
+                del self.target_arms[key]
+                continue
+            if stream not in confirmed:
+                # Previously armed rows fall within the proof lifetime or the 24-hour arming window.
+                lower = bisect_right(phone.by_target, now - TARGET_RETENTION, key=lambda row: row.target_at)
+                upper = bisect_right(phone.by_target, now + advanced.DAY, key=lambda row: row.target_at)
+                confirmed[stream] = {_target_metadata(phone, row)[0] for row in phone.by_target[lower:upper]}
+                confirmed[stream].update(
+                    _target_metadata(phone, ref)[0] for ref in snapshot.targets.references.values()
+                    if ref.status in {"pending", "passed"} and now < ref.expires_at
+                )
+            current = confirmed[stream]
+            remaining = arms if arms.keys() <= current else {
+                identity: pair for identity, pair in arms.items() if identity in current
+            }
+            if remaining:
+                self.target_arms[key] = [stream, generation, epoch, suspended or key.partition("/")[0] in resets, remaining]
+            else:
+                del self.target_arms[key]
 
     async def run(self):
         try:
@@ -426,6 +614,9 @@ class Scheduler:
         skips = self.incoming_skips.copy()
         self.skips.update(skips)
         resets = self.coverage_resets.copy()
+        target_resets = self.target_resets.copy()
+        self.target_resets.difference_update(target_resets)
+        self._prune_target_arms(now, resets, target_resets)
         self.known = {key: row for key, row in self.known.items()
                       if _read_time(row[2]) > now and key.partition("/")[0] not in resets}
         incoming = self.incoming.copy()
@@ -449,7 +640,7 @@ class Scheduler:
         if projection is not None and self.entry_id in self.hass.data.get(EVENT_RECEIVERS, {}):
             due.extend(self._event_due(bindings, projection, now, next_times))
         claimed = {}
-        for item in due:
+        for item in sorted(due, key=lambda item: item.at):
             if item.key in self.spent:
                 continue
             retention = _SPENT_FORECAST if item.binding.kind in advanced.FORECAST_TYPES else advanced.DAY
@@ -459,9 +650,11 @@ class Scheduler:
         if document != before:
             if self.hass.is_stopping:
                 return
-            await self.store.async_save(document)
-            if self.hass.is_stopping or await async_load_store(self.store) != document:
-                raise StoreReadError("indeterminate")
+            try:
+                await self._save_document(document)
+            except BaseException:
+                self.target_resets.update(target_resets)
+                raise
         for key in incoming:
             self.incoming.pop(key, None)
         for key, change in skips.items():
@@ -469,12 +662,21 @@ class Scheduler:
                 self.incoming_skips.pop(key)
         self.coverage_resets.difference_update(resets)
         self.retried = False
-        for item in claimed.values():
-            self.validate_and_fire(item)
+        uncalled = [item.key for item in claimed.values()
+                    if not self.validate_and_fire(item) and item.binding.kind == "after_target"]
+        if uncalled:
+            for key in uncalled:
+                self.spent.pop(key)
+            if not self.hass.is_stopping:
+                await self._save_document(self.document())
+                self.dirty = True
         if self.ready and not self.hass.is_stopping:
             next_times.extend(_read_time(stamp) for stamp in self.spent.values())
             next_times.extend(_read_time(row[2]) for row in self.known.values())
             next_times.extend(_read_time(row[1]) for row in self.skips.values())
+            if self.target_arms:
+                earliest = min(pair[0] for _, _, _, _, arms in self.target_arms.values() for pair in arms.values())
+                next_times.append(_read_time(earliest) + TARGET_RETENTION)
             if self.timer is not None:
                 self.timer()
             self.timer = (async_track_point_in_utc_time(self.hass, self.wake, min(next_times))
@@ -482,26 +684,32 @@ class Scheduler:
 
     def document(self):
         # Never pass live mutable mappings to Store.
-        return {"known": self.known.copy(), "spent": self.spent.copy(), "events": self.events.copy(),
-                "skips": self.skips.copy()}
+        document = {"known": self.known.copy(), "spent": self.spent.copy(), "events": self.events.copy(),
+                    "skips": self.skips.copy()}
+        if self.target_arms:
+            document["target_arms"] = self.target_arms.copy()
+        return document
 
     def validate_and_fire(self, due):
         binding = due.binding
         if not self.ready or self.hass.is_stopping or not any(item is binding for item in self.bindings.values()):
-            return
+            return False
         projection, scope = self.scoped(binding)
         if scope is None:
-            return
+            return False
         now = dt_util.utcnow()
         if now < due.at:
-            return
+            return False
         if binding.kind in advanced.FORECAST_TYPES:
-            if self._current_forecast(due, projection, scope, now):
-                self.fire(binding, due.data | {"scheduled_at": due.at.isoformat()})
+            if (data := self._current_forecast_data(due, scope, now)) is not None:
+                self.fire(binding, data | {"scheduled_at": due.at.isoformat()})
+                return True
         elif (self.entry_id in self.hass.data.get(EVENT_RECEIVERS, {})
               and _record_is_authorized(projection, due.data)
               and _event_matches(binding, projection, scope, due.data)):
             self.fire(binding, self.event_data(due.data) | {"scheduled_at": due.at.isoformat()})
+            return True
+        return False
 
     def fire(self, binding, data):
         self.hass.async_run_hass_job(binding.job, {"trigger": binding.trigger_data | {

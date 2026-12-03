@@ -19,6 +19,12 @@ def schedule_changed(hass, entry_id):
         scheduler.changed()
 
 
+def schedule_forget_targets(hass, entry_id, stream):
+    if (scheduler := hass.data.get(SCHEDULERS, {}).get(entry_id)) is not None:
+        scheduler.target_resets.add(stream)
+        scheduler.changed()
+
+
 def schedule_invalidate(hass, entry_id, fact):
     if fact.event_type in {"alarm_skipped", "alarm_snoozed"}:
         from .advanced_scheduler import scheduler_for

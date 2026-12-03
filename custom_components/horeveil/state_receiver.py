@@ -1,6 +1,7 @@
 """Persist one coherent state projection for each authorized phone route."""
 
 import asyncio
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
 from pathlib import Path
@@ -16,7 +17,9 @@ from .state_snapshot import SCOPES, decode_state
 from .storage import StoreReadError, async_load_store
 
 CLOCK_SKEW = timedelta(seconds=30)
+TARGETS_CAPABILITY = "Horeveil-States-Forecast-Targets"
 _DIGEST = re.compile(r"[a-f0-9]{64}", re.ASCII)
+_GUARD_FIELDS = {"entry_id", "stream_id", "received_at", "revision", "generation", "scope", "digest"}
 
 
 def _purge_quarantine(path):
@@ -43,12 +46,14 @@ class StateReceiver:
         if guard is None and document is None:
             return None, None
         try:
-            if (guard is None or guard.keys() != {"entry_id", "stream_id", "received_at", "revision",
-                                                  "generation", "scope", "digest"}
+            if (guard is None or not _GUARD_FIELDS <= guard.keys() <= _GUARD_FIELDS | {"target_epoch"}
                     or guard["entry_id"] != entry_id or guard["stream_id"] != stream
                     or not positive_number(guard["revision"]) or not positive_number(guard["generation"])
                     or not isinstance(guard["scope"], list) or not SCOPES.issuperset(guard["scope"])
                     or sorted(set(guard["scope"])) != guard["scope"] or not _DIGEST.fullmatch(guard["digest"])):
+                raise ValueError
+            epoch = guard.get("target_epoch")
+            if "target_epoch" in guard and (not positive_number(epoch) or epoch > guard["revision"]):
                 raise ValueError
             received = datetime.fromisoformat(guard["received_at"])
             if received.tzinfo is None:
@@ -66,9 +71,10 @@ class StateReceiver:
                 raise ValueError
             if (snapshot.generated_at > received + CLOCK_SKEW
                     or snapshot.revision != guard["revision"] or snapshot.generation != guard["generation"]
-                    or snapshot.scope != frozenset(guard["scope"])):
+                    or snapshot.scope != frozenset(guard["scope"])
+                    or epoch is not None and (snapshot.targets is None or snapshot.forecast_until is None)):
                 raise ValueError
-            return guard, (snapshot, received.astimezone(UTC))
+            return guard, (replace(snapshot, target_epoch=epoch), received.astimezone(UTC))
         except (AttributeError, TypeError, ValueError, OverflowError):
             raise StoreReadError("invalid") from None
 
@@ -107,6 +113,8 @@ class StateReceiver:
             raise
         self._project(entry_id, stream, record)
         result = {"Horeveil-States-Access": "enabled", "Horeveil-States-Status": "empty"}
+        if not self._hass.is_stopping and entry_id in self._hass.data.get(STATE_ENTRIES, {}):
+            result[TARGETS_CAPABILITY] = "1"
         if guard is not None:
             result.update({"Horeveil-States-Status": "available" if record is not None else "missing",
                            "Horeveil-States-Revision": str(guard["revision"]),
@@ -130,6 +138,7 @@ class StateReceiver:
             return HTTPStatus.BAD_REQUEST, {"result": "invalid_state_clock"}
         pairing = str(association.pairing_id)
         result = "accepted"
+        epoch = None
         try:
             guard, record = await self._read(entry_id, pairing, stream)
             if record is None:
@@ -146,17 +155,25 @@ class StateReceiver:
                         or snapshot.generation == guard["generation"] and snapshot.scope != frozenset(guard["scope"])):
                     return HTTPStatus.CONFLICT, {"result": "state_consent_generation_conflict"}
             if result == "accepted":
-                await self._write(self._store(pairing, guard=True), {
+                if snapshot.targets is not None and snapshot.forecast_until is not None:
+                    prior = guard.get("target_epoch") if guard and guard["generation"] == snapshot.generation else None
+                    epoch = prior or snapshot.revision
+                updated_guard = {
                     "entry_id": entry_id, "stream_id": stream, "received_at": received.isoformat(),
                     "revision": snapshot.revision, "generation": snapshot.generation,
                     "scope": sorted(snapshot.scope), "digest": snapshot.digest,
-                })
+                }
+                if epoch is not None:
+                    updated_guard["target_epoch"] = epoch
+                await self._write(self._store(pairing, guard=True), updated_guard)
+            else:
+                epoch = guard.get("target_epoch")
             if result != "duplicate":
                 await self._write(self._store(pairing), {"body": body.decode("utf-8")})
         except (HomeAssistantError, OSError):
             self._project(entry_id, stream, None)
             raise
-        self._project(entry_id, stream, (snapshot, received))
+        self._project(entry_id, stream, (replace(snapshot, target_epoch=epoch), received))
         return HTTPStatus.OK, {"result": result, "revision": snapshot.revision,
                                "consent_generation": snapshot.generation, "digest": snapshot.digest}
 
