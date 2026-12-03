@@ -25,7 +25,8 @@ async def async_get_conditions(hass, device_id):
     device, projection, scope = _target(hass, device_id)
     if scope is None or device.disabled or not any(advanced.forecasts(hass, projection, scope, dt_util.utcnow())):
         return []
-    return [{"condition": "device", "domain": DOMAIN, "device_id": device_id, "type": kind}
+    return [{"condition": "device", "domain": DOMAIN, "device_id": device_id, "type": kind,
+             "window": DEFAULT_WINDOW.copy()}
             for kind in advanced.CONDITION_TYPES]
 
 

@@ -50,11 +50,9 @@ async def edit(page, origin, key, label, *, captures, alarm=None, duration=None,
     if duration:
         field, value = duration
         element = locator.locator("ha-duration-input").first.locator(f'input[name="{field}"]')
-        if condition:
-            await element.fill("7")
-            await element.press("Tab")
         await element.fill(str(value))
         await element.press("Tab")
+        await expect(element).to_have_value(re.compile(rf"^0*{value}$"))
     if captures:
         await page.screenshot(path=captures / f"{key}.png", animations="disabled")
     async with page.expect_response(lambda response: response.request.method == "POST"
@@ -108,7 +106,7 @@ async def run(profile, captures):
         def action_trigger(device, kind):
             return {"trigger": "device", "device_id": device, "domain": _DOMAIN, "type": kind}
 
-        async with core(profile, origin) as hass:
+        async with core(profile, origin, service_descriptions=False) as hass:
             admin = await _token(hass, "Administrateur de recette", origin, administrator=True)
             await _confirm_http_trial(client, origin, admin)
             entry = await create_entry(hass)
@@ -160,6 +158,7 @@ async def run(profile, captures):
 
         async with core(profile, origin) as hass, async_playwright() as playwright:
             from custom_components.horeveil import advanced_scheduler as scheduler_module
+            from custom_components.horeveil.device_condition import CONDITION_SCHEMA
 
             async def post_dismissal():
                 event = synthetic_event(installation, stream, 1, datetime.now(UTC), alarm_id=alarm,
@@ -192,7 +191,8 @@ async def run(profile, captures):
             })
             saved = await edit(page, origin, "condition", "Aucun réveil n’est prévu dans la durée indiquée",
                                captures=captures, duration=("hours", 8), condition=True)
-            assert saved["conditions"][0]["type"] == "forecast_absent" and saved["conditions"][0]["window"]["hours"] == 8
+            absence = CONDITION_SCHEMA(saved["conditions"][0])
+            assert absence["type"] == "forecast_absent" and absence["window"]["hours"] == 8
             await page.goto(origin + "/config/automation/edit/historique")
             await expect(page.get_by_text("Arrêt volontaire", exact=False).first).to_be_visible(timeout=15_000)
             if captures:
