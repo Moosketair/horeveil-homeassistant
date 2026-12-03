@@ -1,5 +1,7 @@
 # Horéveil · Macro-lot 02 · Déclencheurs avancés
 
+Ce rapport décrit la première intervention en v1. [Consulter la qualification commune du contrat v2](MACRO_LOT_02_QUALIFICATION_V2.md).
+
 **Verdict partiel.** Les automatisations avancées sont développées sur la branche locale `codex/0.5.3-declencheurs-avances`, issue de `49633bd44beedafb9bd72e14d4544c653829b03b` (0.5.2-beta.3). Le code candidat et sa recette reproductible sont au commit `77cb9d6d658d4bd89b70bfec3d8601406914e87f`. Le manifeste reste en 0.5.2-beta.3. Les garanties demandées après le renouvellement des prévisions et pour l’absence de réveil sur les périmètres incomplets demandent une décision de contrat. La branche sert à la recette locale.
 
 ## Déclencheurs et conditions

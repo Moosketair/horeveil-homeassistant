@@ -2,6 +2,8 @@
 
 [English release notes](docs/RELEASE_0.5.2-beta.3.en.md)
 
+Le candidat local **0.5.3-beta.1** ajoute les automatisations avancées et le contrat signé `horeveil_state` v2. [Notes du candidat](docs/RELEASE_0.5.3-beta.1.md) · [English candidate release notes](docs/RELEASE_0.5.3-beta.1.en.md)
+
 Horéveil reçoit les instantanés `calendar_snapshot` v1 de l’application Android par synchronisation directe ou via un relais local comme Node-RED. Chaque entrée expose un calendrier en lecture seule et quatre capteurs alimentés par son dernier instantané valide.
 
 La version **0.4.0** requiert **Home Assistant 2026.10.0** ou ultérieur. Elle ajoute la synchronisation automatique du calendrier par association HTTPS signée et le choix des réveils à partager. Le panneau natif Horéveil permet d’identifier et de renommer les téléphones, de choisir une source par entrée et de révoquer une association. Le webhook local historique reste disponible.
@@ -121,7 +123,7 @@ La préversion expose une entité globale par entrée Horéveil et une entité �
 
 ## Guides de recette
 
-- [Macro-lot 02 · Déclencheurs avancés, candidat local](docs/MACRO_LOT_02.md) · [English guide](docs/ADVANCED_AUTOMATIONS.en.md)
+- [Déclencheurs et conditions avancés](docs/DECLENCHEURS_AVANCES.md) · [English guide](docs/ADVANCED_AUTOMATIONS.en.md) · [Qualification locale du contrat v2](docs/MACRO_LOT_02_QUALIFICATION_V2.md)
 
 La [synchronisation directe 3C4C.4](docs/SYNCHRONISATION_DIRECTE_3C4C4.md) utilise le [profil d’appairage signé 3C4C.3](docs/APPAIRAGE_NATIF_3C4C3.md). Les guides 3C4B décrivent les bancs antérieurs.
 

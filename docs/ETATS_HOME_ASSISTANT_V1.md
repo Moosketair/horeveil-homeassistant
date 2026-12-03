@@ -1,5 +1,7 @@
 # Horéveil 0.5.2 — Projection `horeveil_state` v1
 
+L’extension négociée de 0.5.3 conserve la v1 et ajoute la couverture en heure cible et les références d’armement. [Qualification du contrat v2](MACRO_LOT_02_QUALIFICATION_V2.md)
+
 ## Transport et remplacement
 
 `POST /api/horeveil/direct/v1/states`, tag `horeveil-states-v1`, réutilise le profil signé P-256 et la protection anti-rejeu du [calendrier direct](SYNCHRONISATION_DIRECTE_3C4C4.md). La route et le corps JSON UTF-8 sont stricts. La limite est de 1 Mio. Le `status` signé actif annonce `Horeveil-States: 1` et `Horeveil-States-Access: enabled | disabled | unavailable`. Le routage existant des événements attribue l’entrée HA et le `Horeveil-Event-Stream-Id`. Aucun événement ni catalogue Android n’est requis pour publier des états. Retirer ou déplacer cette affectation administrative retire aussi les états associés à l’ancien flux. Le calendrier global conserve son routage propre. Android attend la capacité et l’autorisation avant d’envoyer. Pour les anciennes versions, conserver uniquement les envois déjà pris en charge.
