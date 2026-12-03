@@ -180,7 +180,8 @@ class Scheduler:
     def changed(self):
         self.dirty = True
         if self.ready and not self.closed and self.task is None:
-            self.task = self.hass.async_create_task(self.run(), "Horéveil local deadlines")
+            # A refresh without Store I/O can finish synchronously. Publish its task first.
+            self.task = self.hass.async_create_task(self.run(), "Horéveil local deadlines", eager_start=False)
 
     @callback
     def wake(self, _now):

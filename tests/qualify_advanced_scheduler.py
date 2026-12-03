@@ -52,6 +52,9 @@ class SchedulerQualification(unittest.IsolatedAsyncioTestCase):
                   EVENT_RECEIVERS: {"entry": object()}},
             is_stopping=False, bus=SimpleNamespace(async_listen_once=lambda *args: lambda: None),
             async_run_hass_job=lambda job, data: self.actions.append((job.target(), data["trigger"])),
+            async_create_task=lambda job, name, eager_start=True: asyncio.get_running_loop().create_task(
+                job, name=name, eager_start=eager_start,
+            ),
         )
         self.timer = None
         self.enterContext(patch.object(scheduler, "schedule_store", return_value=self.store))
@@ -281,6 +284,21 @@ class SchedulerQualification(unittest.IsolatedAsyncioTestCase):
         await self.refresh()
         self.assertFalse(advanced.evaluate_window(self.hass, self.catalog, self.scope, check, self.now))
         self.assertEqual(self.actions, [])
+
+    async def test_worker_rearms_after_refresh_without_store_io(self):
+        target = self.now + timedelta(minutes=5)
+        self.project(self.row(target))
+        self.engine = scheduler.Scheduler(self.hass, "entry")
+        self.engine.ready = self.engine.loaded = True
+        self.bind("at_target")
+        self.engine.changed()
+        await self.engine.task
+        self.assertIsNone(self.engine.task)
+        self.assertEqual(self.timer, target)
+        self.now = target
+        self.engine.changed()
+        await self.engine.task
+        self.assertEqual([kind for kind, _ in self.actions], ["at_target"])
 
     async def test_volume(self):
         self.scope = (None, None)

@@ -5,6 +5,7 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 from importlib import invalidate_caches
 from importlib.metadata import version
+from io import BytesIO
 from pathlib import Path
 import re
 from shutil import copytree
@@ -15,6 +16,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
+from zipfile import ZipFile
 
 from aiohttp import ClientSession, TCPConnector, ThreadedResolver
 from playwright.async_api import async_playwright, expect
@@ -63,18 +65,25 @@ async def edit(page, origin, key, label, *, captures, alarm=None, duration=None,
     return response.request.post_data_json
 
 
-def install_baseline(component):
+def install_baseline(profile):
     relative = Path("custom_components") / _DOMAIN
-    files = check_output(["git", "ls-tree", "-r", "--name-only", BASELINE, relative.as_posix()], cwd=_ROOT)
-    for path in files.decode().splitlines():
-        target = component / Path(path).relative_to(relative)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(check_output(["git", "show", f"{BASELINE}:{path}"], cwd=_ROOT))
+    archive = check_output(["git", "archive", "--format=zip", BASELINE, relative.as_posix()], cwd=_ROOT)
+    with ZipFile(BytesIO(archive)) as baseline:
+        baseline.extractall(profile)
+
+
+async def wait_for(check, reason):
+    async with asyncio.timeout(8):
+        while not check():
+            try:
+                await asyncio.sleep(.05)
+            except asyncio.CancelledError:
+                raise AssertionError(reason) from None
 
 
 async def run(profile, captures):
     component = profile / "custom_components" / _DOMAIN
-    install_baseline(component)
+    install_baseline(profile)
     _certificate_files(profile, None)
     origin = f"https://127.0.0.1:{_free_port()}"
     write_config(profile, origin, "fr")
@@ -201,17 +210,20 @@ async def run(profile, captures):
             assert next(item for item in stored if item["id"] == "historique")["triggers"] == old_config["triggers"]
             await hass.async_block_till_done()
 
-            scheduler = scheduler_module.SCHEDULERS
+            engine = hass.data[scheduler_module.SCHEDULERS][entry.entry_id]
+            await wait_for(lambda: {"before_target", "before_first_sound"} <= {
+                binding.kind for binding in engine.bindings.values() if binding.armed
+            }, "The advance rules saved in the native editor were not armed")
             controlled = SimpleNamespace(utcnow=lambda: target - timedelta(minutes=30))
             with patch.object(scheduler_module, "dt_util", controlled):
-                hass.data[scheduler][entry.entry_id].changed()
-                await hass.async_block_till_done()
-                assert hass.states.is_state("input_boolean.chauffage", "on")
+                engine.changed()
+                await wait_for(lambda: hass.states.is_state("input_boolean.chauffage", "on"),
+                               "Heating did not run at the projected target minus 30 minutes")
                 assert hass.states.is_state("input_boolean.eclairage", "off")
                 controlled.utcnow = lambda: first - timedelta(minutes=10)
-                hass.data[scheduler][entry.entry_id].changed()
-                await hass.async_block_till_done()
-                assert hass.states.is_state("input_boolean.eclairage", "on")
+                engine.changed()
+                await wait_for(lambda: hass.states.is_state("input_boolean.eclairage", "on"),
+                               "Lighting did not run at the projected first sound minus 10 minutes")
             await post_dismissal()
             await hass.async_block_till_done()
             assert hass.states.is_state("input_boolean.historique", "on")
