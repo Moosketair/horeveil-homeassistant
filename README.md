@@ -121,6 +121,8 @@ La préversion expose une entité globale par entrée Horéveil et une entité �
 
 ## Guides de recette
 
+- [Macro-lot 02 · Déclencheurs avancés, candidat local](docs/MACRO_LOT_02.md) · [English guide](docs/ADVANCED_AUTOMATIONS.en.md)
+
 La [synchronisation directe 3C4C.4](docs/SYNCHRONISATION_DIRECTE_3C4C4.md) utilise le [profil d’appairage signé 3C4C.3](docs/APPAIRAGE_NATIF_3C4C3.md). Les guides 3C4B décrivent les bancs antérieurs.
 
 ## Tests Python ciblés
