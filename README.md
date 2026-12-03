@@ -1,6 +1,6 @@
 # Horéveil pour Home Assistant
 
-[English release notes](docs/RELEASE_0.5.2-beta.1.en.md)
+[English release notes](docs/RELEASE_0.5.2-beta.3.en.md)
 
 Horéveil reçoit les instantanés `calendar_snapshot` v1 de l’application Android par synchronisation directe ou via un relais local comme Node-RED. Chaque entrée expose un calendrier en lecture seule et quatre capteurs alimentés par son dernier instantané valide.
 
@@ -8,7 +8,7 @@ La version **0.4.0** requiert **Home Assistant 2026.10.0** ou ultérieur. Elle a
 
 **0.5.1-beta.2** simplifie les libellés des déclencheurs d’appareil Horéveil sur Home Assistant **2026.10.0** ou ultérieur. Le nom personnalisé dans Home Assistant est pris en compte et les homonymes sont qualifiés lorsque c’est nécessaire. Pour limiter les menus Réveil et Mode, choisissez directement l’appareil de la catégorie. Le formulaire global conserve ses listes indépendantes et affiche une aide pour ce parcours. Les automatisations existantes restent utilisables avec l’APK **2.7.4 build 2**, révision `d28519f3fb74`. [Notes de la préversion](docs/RELEASE_0.5.1-beta.2.md) · [Installation et exemples](docs/GUIDE_EVENEMENTS_TEMPS_REEL.md)
 
-La préversion **0.5.2-beta.1** ajoute des états par téléphone et par catégorie, ainsi que des calendriers de catégorie à 60 jours. Ces fonctions utilisent la connexion directe signée avec Horéveil Android **2.7.4 build 2**, révision `2412162f3346`, ou une version compatible avec `horeveil_state` v1. Les nouveaux partages sont désactivés par défaut. Les sources existantes restent utilisables pour le calendrier global. [Notes et activation](docs/RELEASE_0.5.2-beta.1.md) · [Contrat de synchronisation](docs/ETATS_HOME_ASSISTANT_V1.md)
+La série de préversions **0.5.2** ajoute des états par téléphone et par catégorie, ainsi que des calendriers de catégorie à 60 jours. Ces fonctions utilisent la connexion directe signée avec un APK Horéveil Android compatible avec `horeveil_state` v1. Les nouveaux partages sont désactivés par défaut. Les sources existantes restent utilisables pour le calendrier global. [Notes de la bêta 3](docs/RELEASE_0.5.2-beta.3.md) · [Activation](docs/RELEASE_0.5.2-beta.1.md) · [Contrat de synchronisation](docs/ETATS_HOME_ASSISTANT_V1.md)
 
 [Notes de la stable 0.4.0](docs/SYNCHRONISATION_DIRECTE_3C4C4.md#notes-de-version-040).
 

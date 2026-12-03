@@ -17,6 +17,9 @@ from .state_snapshot import RUNTIME_TTL
 
 UNKNOWN = (False, None, None)
 _TIMESTAMP_TRIGGER_GRACE = timedelta(seconds=1)
+_CONFIGURATION_KEYS = {
+    "state_category_enabled", "state_mode_filtering", "state_selected_mode", "state_selected_mode_name",
+}
 
 
 def _known(value, attributes=None):
@@ -114,13 +117,20 @@ class PhoneProjection:
     def read(self, category, key, language=None):
         if category is not None and category not in self.snapshot.categories:
             return UNKNOWN
-        if key in {"state_category_enabled", "state_mode_filtering", "state_selected_mode"}:
+        if key in _CONFIGURATION_KEYS:
             if (config := self.config.get(category)) is None:
                 return UNKNOWN
             details = {"confirmed_at": self.snapshot.generated_at.isoformat()}
             if key == "state_selected_mode":
                 details["mode_name"] = config["mode_label"]
                 return _known(config["mode_id"] or "none", details)
+            if key == "state_selected_mode_name":
+                if config["mode_id"] is None:
+                    return _known("no_mode_selected", {"selection_status": "no_mode_selected"})
+                if (name := config["mode_label"]) is None:
+                    return _known("mode_name_not_shared", {"selection_status": "mode_name_not_shared"})
+                # The attributes distinguish literal names from HA's reserved state strings.
+                return _known(name, {"selection_status": "named", "mode_name": name})
             return _known(config["enabled" if key == "state_category_enabled" else "mode_filtering"], details)
         if key in {"state_ringing", "state_snoozed", "state_snooze_until"}:
             if (runtime := self.runtime.get(category)) is None:
@@ -299,7 +309,7 @@ class StateEntity:
 
     _attr_has_entity_name = True
     _attr_should_poll = False
-    _unrecorded_attributes = frozenset({"mode_name", "occurrence_id", "periods", "phone_name"})
+    _unrecorded_attributes = frozenset({"mode_name", "selection_status", "occurrence_id", "periods", "phone_name"})
 
     def __init__(self, projection, stream, category, device, key):
         self._projection = projection

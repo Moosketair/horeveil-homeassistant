@@ -42,7 +42,15 @@
     },
     "sensor": {
       "state_phone_name": {"name": "Nom du téléphone"},
-      "state_selected_mode": {"name": "Mode sélectionné", "state": {"none": "Aucun"}, "state_attributes": {"mode_name": {"name": "Nom du mode"}}},
+      "state_selected_mode": {"name": "Identifiant du mode sélectionné", "state": {"none": "Aucun"}, "state_attributes": {"mode_name": {"name": "Nom du mode"}}},
+      "state_selected_mode_name": {
+        "name": "Mode sélectionné",
+        "state": {"no_mode_selected": "Aucun", "mode_name_not_shared": "Nom non partagé"},
+        "state_attributes": {
+          "mode_name": {"name": "Nom du mode"},
+          "selection_status": {"name": "État de la sélection", "state": {"named": "Mode sélectionné", "no_mode_selected": "Aucun", "mode_name_not_shared": "Nom non partagé"}}
+        }
+      },
       "state_next_target": {"name": "Heure cible du prochain réveil prévu"},
       "state_next_sound": {"name": "Premier son du prochain réveil prévu"},
       "state_next_name": {"name": "Nom du prochain réveil prévu"},

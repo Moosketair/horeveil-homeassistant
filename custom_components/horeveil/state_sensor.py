@@ -8,7 +8,8 @@ _PHONE = {"forecast": ("state_next_target", "state_next_name", "state_next_categ
           "runtime": ("state_nap_phase", "state_nap_until"),
           "absences": ("state_absence_until", "state_next_absence")}
 _CATEGORY = {"forecast": ("state_next_target", "state_next_sound", "state_next_name"),
-             "configuration": ("state_selected_mode",), "runtime": ("state_snooze_until",)}
+             "configuration": ("state_selected_mode", "state_selected_mode_name"),
+             "runtime": ("state_snooze_until",)}
 _TIMESTAMPS = {"state_next_target", "state_next_sound", "state_snooze_until", "state_nap_until",
                "state_absence_until", "state_next_absence", "state_received_at"}
 
@@ -23,6 +24,8 @@ class StateSensor(StateEntity, SensorEntity):
         elif key == "state_nap_phase":
             self._attr_device_class = SensorDeviceClass.ENUM
             self._attr_options = ["idle", "countdown", "ringing"]
+        elif key == "state_selected_mode":
+            self._attr_entity_registry_visible_default = False
 
     @property
     def native_value(self):

@@ -42,7 +42,15 @@
     },
     "sensor": {
       "state_phone_name": {"name": "Phone name"},
-      "state_selected_mode": {"name": "Selected mode", "state": {"none": "None"}, "state_attributes": {"mode_name": {"name": "Mode name"}}},
+      "state_selected_mode": {"name": "Selected mode ID", "state": {"none": "None"}, "state_attributes": {"mode_name": {"name": "Mode name"}}},
+      "state_selected_mode_name": {
+        "name": "Selected mode",
+        "state": {"no_mode_selected": "None", "mode_name_not_shared": "Name not shared"},
+        "state_attributes": {
+          "mode_name": {"name": "Mode name"},
+          "selection_status": {"name": "Selection status", "state": {"named": "Mode selected", "no_mode_selected": "None", "mode_name_not_shared": "Name not shared"}}
+        }
+      },
       "state_next_target": {"name": "Next predicted alarm target time"},
       "state_next_sound": {"name": "Next predicted alarm first sound"},
       "state_next_name": {"name": "Next predicted alarm name"},
