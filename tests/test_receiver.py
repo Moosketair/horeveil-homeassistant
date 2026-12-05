@@ -99,6 +99,10 @@ class SensorEntityDescription:
 
 
 class SensorEntity(CalendarEntity):
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+        self.hass = self._schedule._hass
+
     def async_write_ha_state(self):
         self.writes += 1
         self.latest_state = (self.available, self.native_value, self.extra_state_attributes)
@@ -200,6 +204,9 @@ async def register_panel(hass, **options):
 with patch.dict(
     "sys.modules",
     {
+        "custom_components.horeveil.diagnostic_setup": fake_module(
+            "custom_components.horeveil.diagnostic_setup", setup_diagnostics=lambda _hass: None,
+        ),
         "homeassistant": fake_module("homeassistant"),
         "homeassistant.components": fake_module(
             "homeassistant.components",
@@ -241,6 +248,7 @@ with patch.dict(
                 CALENDAR="calendar", EVENT="event", SENSOR="sensor", BINARY_SENSOR="binary_sensor",
             ),
             EVENT_HOMEASSISTANT_STOP="homeassistant_stop",
+            EntityCategory=SimpleNamespace(DIAGNOSTIC="diagnostic"),
         ),
         "homeassistant.core": fake_module(
             "homeassistant.core", HomeAssistant=object, callback=lambda function: function
@@ -283,6 +291,7 @@ with patch.dict(
     from custom_components.horeveil import catalog_devices as catalog_devices_module
     from custom_components.horeveil.config_flow import HoreveilConfigFlow
     from custom_components.horeveil.const import DOMAIN, EVENT_RECEIVERS, RELAY_HEADER, RELAY_TOKEN, WEBHOOK_ID
+    from custom_components.horeveil import diagnostic_journal as diagnostic_journal_module
     from custom_components.horeveil import pairing as pairing_module
     from custom_components.horeveil import pairing_http as pairing_http_module
     from custom_components.horeveil import pairing_ha as pairing_ha_module

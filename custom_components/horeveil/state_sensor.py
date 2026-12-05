@@ -1,8 +1,9 @@
 """Text and timestamp entities from the negotiated state projection."""
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
+from homeassistant.const import EntityCategory
 
-from .state_entities import StateEntity, register_state_platform
+from .state_entities import FORECAST_VALIDITY, StateEntity, register_state_platform
 
 _PHONE = {"forecast": ("state_next_target", "state_next_name", "state_next_category"),
           "runtime": ("state_nap_phase", "state_nap_until"),
@@ -11,7 +12,8 @@ _CATEGORY = {"forecast": ("state_next_target", "state_next_sound", "state_next_n
              "configuration": ("state_selected_mode", "state_selected_mode_name"),
              "runtime": ("state_snooze_until",)}
 _TIMESTAMPS = {"state_next_target", "state_next_sound", "state_snooze_until", "state_nap_until",
-               "state_absence_until", "state_next_absence", "state_received_at"}
+               "state_absence_until", "state_next_absence", "state_received_at", "state_forecast_until"}
+_DIAGNOSTICS = ("state_received_at", "state_forecast_validity", "state_forecast_until")
 
 
 class StateSensor(StateEntity, SensorEntity):
@@ -19,8 +21,13 @@ class StateSensor(StateEntity, SensorEntity):
 
     def __init__(self, projection, stream, category, device, key):
         super().__init__(projection, stream, category, device, key)
+        if key in _DIAGNOSTICS:
+            self._attr_entity_category = EntityCategory.DIAGNOSTIC
         if key in _TIMESTAMPS:
             self._attr_device_class = SensorDeviceClass.TIMESTAMP
+        elif key == "state_forecast_validity":
+            self._attr_device_class = SensorDeviceClass.ENUM
+            self._attr_options = FORECAST_VALIDITY
         elif key == "state_nap_phase":
             self._attr_device_class = SensorDeviceClass.ENUM
             self._attr_options = ["idle", "countdown", "ringing"]
@@ -36,7 +43,7 @@ def _sensors(projection, stream, category, device, scope):
     mapping = _PHONE if category is None else _CATEGORY
     keys = [key for group, members in mapping.items() if group in scope for key in members]
     if category is None:
-        keys.extend(("state_phone_name", "state_received_at"))
+        keys.extend(("state_phone_name", *_DIAGNOSTICS))
     return [StateSensor(projection, stream, category, device, key) for key in keys]
 
 

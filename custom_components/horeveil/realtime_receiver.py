@@ -16,6 +16,7 @@ from homeassistant.exceptions import HomeAssistantError
 
 from .catalog import Catalog, parse_catalog, positive_number
 from .const import CATALOG_ENTRIES, DOMAIN, EVENT_RECEIVERS, STATE_ENTRIES
+from .diagnostic_journal import observe
 from .pairing import Association, _BackupExcludedStore
 from .realtime import MAX_SEQUENCE, RealtimeEvent, event_uuid
 from .state_receiver import StateReceiver
@@ -78,6 +79,7 @@ class RealtimeReceiver:
         self._clock = clock
         self._elapsed = elapsed
         self._retire_devices = retire_devices
+        self.diagnostic_routes = {}
         self.states = StateReceiver(hass, self, clock=clock, retire_devices=retire_devices)
         self._store = _BackupExcludedStore(
             hass, 1, f".cache/{DOMAIN}.realtime", private=True, atomic_writes=True,
@@ -90,6 +92,7 @@ class RealtimeReceiver:
         try:
             data = await async_load_store(self._store)
         except StoreReadError:
+            self.diagnostic_routes = {}
             self._invalidate_catalogs()
             raise
         if data is None:
@@ -114,12 +117,15 @@ class RealtimeReceiver:
                     _validate_checkpoint(grant["catalog"])
                 _validate_cursor(grant["cursor"], grant["recent"])
         except (KeyError, TypeError, ValueError):
+            self.diagnostic_routes = {}
             self._invalidate_catalogs()
             raise StoreReadError("invalid") from None
         self._project_state_routes(grants)
         return grants
 
     def _project_state_routes(self, grants):
+        routes = {key: (grant["entry_id"], grant["stream_id"]) for key, grant in grants.items()}
+        self.diagnostic_routes = routes
         # A grant whose projection is missing or unreadable still counts for global absence.
         for entry_id, projection in self._hass.data.get(STATE_ENTRIES, {}).items():
             projection.forecast_streams = frozenset(
@@ -410,6 +416,10 @@ class RealtimeReceiver:
             self._project_catalog(grant, None)
             raise
         self._project_catalog(grant, catalog, pairing_id=key)
+        if result == "accepted" and current is not None and current["generation"] != catalog.generation:
+            observe(self._hass, "catalog", "sharing_changed" if catalog.enabled else "sharing_disabled",
+                    entry=grant["entry_id"], phone=key, stream=stream,
+                    revision=catalog.revision, generation=catalog.generation)
         return HTTPStatus.OK, {"result": result, "revision": catalog.revision,
                                "consent_generation": catalog.generation, "digest": catalog.digest}
 
@@ -437,6 +447,8 @@ class RealtimeReceiver:
             grants[key] = {"entry_id": entry_id, "stream_id": stream, "allow_late": allow_late,
                            "cursor": 0, "recent": []}
         await self._save(grants)
+        if previous is None or previous["entry_id"] != entry_id:
+            observe(self._hass, "events", "source_changed", entry=entry_id, phone=key, stream=grants[key]["stream_id"])
 
     async def _erase_catalog(self, key, stream):
         await self._save_catalog(key, stream, None)
@@ -446,6 +458,8 @@ class RealtimeReceiver:
         if previous is not None:
             self._project_catalog(previous, None)
             self.states.invalidate_route(previous)
+            observe(self._hass, "events", "source_dissociated", entry=previous["entry_id"], phone=key,
+                    stream=previous["stream_id"])
         try:
             await self._save_guard(key, {"stream_id": stream, "cursor": 0, "recent": []}, None)
         finally:
@@ -521,6 +535,8 @@ class RealtimeReceiver:
             return HTTPStatus.FORBIDDEN, "events_not_authorized"
         if event.stream_id != grant["stream_id"]:
             return HTTPStatus.CONFLICT, "stream_mismatch"
+        observe(self._hass, "events", "received", entry=entry_id, phone=key, stream=event.stream_id,
+                sequence=event.sequence, generation=event.consent_generation, kind=event.event_type)
         checkpoint = grant.get("catalog")
         generation = event.consent_generation
         if checkpoint is not None:

@@ -4,6 +4,7 @@ import asyncio
 from base64 import urlsafe_b64decode, urlsafe_b64encode
 from http import HTTPStatus
 from ipaddress import ip_address
+import json
 import re
 from time import time
 from types import SimpleNamespace
@@ -16,6 +17,7 @@ from http_message_signatures import HTTPMessageVerifier, HTTPSignatureKeyResolve
 from homeassistant.exceptions import HomeAssistantError
 
 from .catalog import MAX_CATALOG_BODY, parse_catalog
+from .diagnostic_journal import JOURNAL, observe
 from .pairing import InvalidPairingCredential, PairingClockSkew, PairingStatus
 from .pairing_http import (
     PairingHttp, _InvalidRequest, _credential, _decode_32, _read_json, _response, _single_header, _uuid,
@@ -25,6 +27,7 @@ from .realtime import MAX_EVENT_BODY, parse_event
 from .realtime_receiver import RealtimeReceiver
 from .receiver import SnapshotRequestError, _reply, async_read_snapshot_body
 from .state_snapshot import MAX_STATE_BODY, decode_state
+from .state_receiver import TARGETS_CAPABILITY
 
 DIRECT_BASE = "/api/horeveil/direct/v1"
 _COMPONENTS = ("@method", "@target-uri", "content-type", "content-digest", "horeveil-server-id")
@@ -39,6 +42,8 @@ CATALOG_CAPABILITY = "Horeveil-Catalog"
 EVENT_EXTENSIONS = "Horeveil-Event-Extensions"
 _SPKI = re.compile(r"[A-Za-z0-9_-]{122}", re.ASCII)
 _DIGEST = re.compile(r"sha-256=:[A-Za-z0-9+/]{43}=:", re.ASCII)
+STATUS_FEATURES = (_METADATA_CAPABILITY, EVENT_CAPABILITY, CATALOG_CAPABILITY, "Horeveil-States", TARGETS_CAPABILITY)
+ACCESS_VALUES = ("unavailable", "disabled", "enabled", "unknown")
 
 
 class _Key(HTTPSignatureKeyResolver):
@@ -108,6 +113,16 @@ class SignedPairingHttp(PairingHttp):
         self._catalog_ingress = PairingHttp(registry, local_source=_source, direct=True)
         self._states_ingress = PairingHttp(registry, local_source=_source, direct=True)
 
+    def _observe(self, hass, flow, phone, code, **fields):
+        if self._events is None:
+            return
+        route = getattr(self._events, "diagnostic_routes", {}).get(str(phone)) if flow != "status" else None
+        entry, stream = route or (None, None)
+        observe(hass, flow, code, entry=entry, phone=phone, stream=stream, **fields)
+
+    def _result(self, hass, flow, phone, status, result, **fields):
+        self._observe(hass, flow, phone, result, status=int(status), **fields)
+
     async def states(self, request: web.Request, hass) -> web.Response:
         if self._events is None:
             return _response({"error": "not_found"}, 404)
@@ -125,11 +140,16 @@ class SignedPairingHttp(PairingHttp):
                 try:
                     snapshot = decode_state(body)
                 except ValueError:
+                    self._result(hass, "states", pairing_id, 400, "invalid_state")
                     return _response({"result": "invalid_state"}, 400)
+                fields = {"revision": snapshot.revision, "generation": snapshot.generation,
+                          "schema": 2 if snapshot.targets is not None else 1}
+                self._observe(hass, "states", pairing_id, "received", **fields)
                 try:
                     status, result = await self._events.states.async_receive(association, snapshot, body)
                 except (HomeAssistantError, OSError):
-                    return _response({"result": "state_storage_unavailable"}, 503)
+                    status, result = 503, {"result": "state_storage_unavailable"}
+                self._result(hass, "states", pairing_id, status, result["result"], **fields)
                 return _response(result, status)
 
             return await _finish_publication(
@@ -157,11 +177,14 @@ class SignedPairingHttp(PairingHttp):
                 try:
                     event = parse_event(payload, allow_catalog=True)
                 except ValueError:
+                    self._result(hass, "events", pairing_id, 400, "invalid_event")
                     return _response({"result": "invalid_event"}, 400)
                 try:
                     status, result = await events.async_receive(association, event, arrival)
                 except (HomeAssistantError, OSError):
-                    return _response({"result": "event_storage_unavailable"}, 503)
+                    status, result = 503, "event_storage_unavailable"
+                self._result(hass, "events", pairing_id, status, result, schema=1,
+                             sequence=event.sequence, generation=event.consent_generation, kind=event.event_type)
                 return _response({"result": result}, status)
 
             return await _finish_publication(
@@ -188,11 +211,15 @@ class SignedPairingHttp(PairingHttp):
                 try:
                     catalogue = parse_catalog(payload, body)
                 except ValueError:
+                    self._result(hass, "catalog", pairing_id, 400, "invalid_catalog")
                     return _response({"result": "invalid_catalog"}, 400)
+                fields = {"revision": catalogue.revision, "generation": catalogue.generation, "schema": 1}
+                self._observe(hass, "catalog", pairing_id, "received", **fields)
                 try:
                     status, result = await events.async_receive_catalog(association, catalogue, body)
                 except (HomeAssistantError, OSError):
-                    return _response({"result": "catalog_storage_unavailable"}, 503)
+                    status, result = 503, {"result": "catalog_storage_unavailable"}
+                self._result(hass, "catalog", pairing_id, status, result["result"], **fields)
                 return _response(result, status)
 
             return await _finish_publication(
@@ -209,6 +236,7 @@ class SignedPairingHttp(PairingHttp):
             try:
                 body = await async_read_snapshot_body(request)
             except SnapshotRequestError as error:
+                observe(hass, "calendar", error.result, status=int(error.status))
                 return _reply(error.status, error.result)
 
             def verify(key, origin, server_id):
@@ -217,6 +245,7 @@ class SignedPairingHttp(PairingHttp):
             async def publish(association):
                 receiver = await find_receiver(pairing_id)
                 if receiver is None:
+                    observe(hass, "calendar", "source_not_authorized", phone=pairing_id, status=403)
                     return _reply(HTTPStatus.FORBIDDEN, "source_not_authorized")
 
                 async def record(snapshot):
@@ -230,7 +259,7 @@ class SignedPairingHttp(PairingHttp):
 
         return await self._run(request, handler)
 
-    async def signed(self, request: web.Request, operation: str) -> web.Response:
+    async def signed(self, request: web.Request, operation: str, *, hass=None) -> web.Response:
         async def handler(request):
             if request.raw_path != f"{DIRECT_BASE}/{operation}":
                 raise _InvalidRequest
@@ -312,9 +341,28 @@ class SignedPairingHttp(PairingHttp):
                     response.headers.update(states_headers)
                     if stream_id is not None:
                         response.headers[EVENT_STREAM] = stream_id
+                if hass is not None:
+                    values = {value: index for index, value in enumerate(ACCESS_VALUES)}
+                    access = values.get(event_access, 3) | (values.get(states_headers.get("Horeveil-States-Access"), 3) << 2)
+                    capabilities = sum(1 << bit for bit, header in enumerate(STATUS_FEATURES) if response.headers.get(header) == "1")
+                    observe(hass, "status", "active", phone=pairing_id, status=200, schema=1,
+                            capabilities=capabilities, access=access)
             return response
 
         return await self._run(request, handler)
+
+
+def observe_ingress(hass, flow, response):
+    """Keep unauthenticated failures at the service scope."""
+    if (response.status >= 400 and flow in {"status", "calendar", "catalog", "states", "events"}
+            and hass.data.get(JOURNAL) is not None):
+        try:
+            error = json.loads(response.body).get("error") if response.body else "request_rejected"
+        except (ValueError, TypeError, AttributeError):
+            return response
+        if error is not None:
+            observe(hass, flow, "request_timeout" if response.status == 408 else error, status=response.status)
+    return response
 
 
 async def _finish_publication(hass, operation):

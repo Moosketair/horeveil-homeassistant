@@ -10,6 +10,10 @@ SCHEDULERS = f"{DOMAIN}.advanced_schedulers"
 READY = f"{DOMAIN}.advanced_ready"
 
 
+def diagnostic_signal(entry_id):
+    return f"{DOMAIN}.advanced_diagnostics.{entry_id}"
+
+
 def schedule_store(hass, entry_id):
     return _BackupExcludedStore(hass, 1, f".cache/{DOMAIN}.advanced_{entry_id}", atomic_writes=True, private=True)
 

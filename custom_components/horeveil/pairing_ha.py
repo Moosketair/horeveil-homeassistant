@@ -734,7 +734,7 @@ async def async_setup_local_pairing(
     )
     if universal:
         from .catalog_devices import retire_catalog_devices
-        from .pairing_signed import DIRECT_BASE, SignedPairingHttp
+        from .pairing_signed import DIRECT_BASE, SignedPairingHttp, observe_ingress
 
         test.universal = True
         test.events = RealtimeReceiver(hass, retire_devices=lambda entry, stream: retire_catalog_devices(hass, entry, stream))
@@ -748,6 +748,9 @@ async def async_setup_local_pairing(
                 self.name = f"api:horeveil:direct:{operation}"
 
             async def post(self, request):
+                return observe_ingress(hass, self.operation, await self.route(request))
+
+            async def route(self, request):
                 if self.operation == "claim":
                     return await test.http.claim(request)
                 if self.operation == "events":
@@ -768,7 +771,7 @@ async def async_setup_local_pairing(
                         return None
 
                     return await test.http.calendar(request, hass, find_receiver)
-                return await test.http.signed(request, self.operation)
+                return await test.http.signed(request, self.operation, hass=hass)
 
         for operation in ("claim", "enroll", "status", "activate", "cancel", "calendar", "events", "catalog", "states"):
             server.register_view(DirectView(operation))

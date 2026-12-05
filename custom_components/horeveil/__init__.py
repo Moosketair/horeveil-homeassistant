@@ -11,6 +11,7 @@ from homeassistant.exceptions import ConfigEntryError, HomeAssistantError
 from .const import (
     CALENDAR_RECEIVERS, CATALOG_ENTRIES, DOMAIN, EVENT_RECEIVERS, PAIRING_RUNTIME, RELAY_TOKEN, STATE_ENTRIES, WEBHOOK_ID,
 )
+from .diagnostic_setup import setup_diagnostics
 from .receiver import SnapshotReceiver, calendar_store
 from .pairing import PairingError
 from .schedule_runtime import async_remove_schedule, async_restore_schedule, schedule_ready
@@ -24,6 +25,7 @@ CONFIG_SCHEMA = probatio.Schema({probatio.Optional(DOMAIN): probatio.Any(None, d
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     """Set up optional pairing access separately from the receiver entries."""
+    setup_diagnostics(hass)
     options = config.get(DOMAIN)
     if isinstance(options, dict) and {"local_pairing_test_client_sha256", "direct_pairing", "native_pairing"} & options.keys():
         from .pairing_ha import async_setup_local_pairing

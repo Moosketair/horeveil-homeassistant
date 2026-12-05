@@ -1,4 +1,10 @@
 {
+  "services": {
+    "clear_diagnostic_journal": {"name": "Effacer le journal de diagnostic", "description": "Efface les observations locales de diagnostic de toutes les entrées Horéveil."}
+  },
+  "exceptions": {
+    "diagnostic_clear_failed": {"message": "Le stockage du journal de diagnostic est indisponible."}
+  },
   "config": {
     "step": {
       "user": {
@@ -41,6 +47,10 @@
       }
     },
     "sensor": {
+      "calendar_forecast_until": {"name": "Fin de validité du calendrier global"},
+      "advanced_pending": {"name": "Déclenchements avancés en attente"},
+      "state_forecast_validity": {"name": "Validité des prévisions du téléphone", "state": {"valid": "Valides", "expired": "Périmées", "not_shared": "Partage désactivé", "unknown_coverage": "Couverture inconnue", "not_yet_valid": "Début de validité à venir"}},
+      "state_forecast_until": {"name": "Fin de validité des prévisions du téléphone"},
       "state_phone_name": {"name": "Nom du téléphone"},
       "state_selected_mode": {"name": "Identifiant du mode sélectionné", "state": {"none": "Aucun"}, "state_attributes": {"mode_name": {"name": "Nom du mode"}}},
       "state_selected_mode_name": {

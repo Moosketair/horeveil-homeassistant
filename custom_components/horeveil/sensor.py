@@ -9,6 +9,7 @@ from homeassistant.components.sensor import (
     SensorEntity,
     SensorEntityDescription,
 )
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -17,6 +18,7 @@ from homeassistant.util import dt as dt_util
 
 from . import HoreveilConfigEntry
 from .receiver import SnapshotReceiver
+from .schedule_runtime import SCHEDULERS, diagnostic_signal
 from .snapshot import CalendarOccurrence, Snapshot
 from .state_sensor import register_sensors
 
@@ -34,7 +36,11 @@ SENSORS = (
         key="calendar_freshness", translation_key="calendar_freshness",
         device_class=SensorDeviceClass.ENUM, options=["fresh", "expired", "empty"],
     ),
+    SensorEntityDescription(key="calendar_forecast_until", translation_key="calendar_forecast_until",
+                            device_class=SensorDeviceClass.TIMESTAMP),
+    SensorEntityDescription(key="advanced_pending", translation_key="advanced_pending"),
 )
+_DIAGNOSTICS = {"calendar_received_at", "calendar_freshness", "calendar_forecast_until", "advanced_pending"}
 NEXT_ALARM_ATTRIBUTES = frozenset({"name", "category", "mode", "occurrence_id", "target_at"})
 
 
@@ -95,6 +101,8 @@ class SnapshotSensorSchedule:
     @callback
     def _async_at_deadline(self, _now: datetime) -> None:
         self._cancel_timer = None
+        if self._snapshot is not None and self.receiver.freshness == "expired":
+            self.receiver.note_expiry()
         self._async_refresh()
 
     @callback
@@ -141,15 +149,23 @@ class HoreveilSensor(SensorEntity):
         self.entity_description = description
         self._attr_unique_id = f"{entry_id}_{description.key}"
         self._schedule = schedule
+        self._entry_id = entry_id
+        if description.key in _DIAGNOSTICS:
+            self._attr_entity_category = EntityCategory.DIAGNOSTIC
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
-        self.async_on_remove(self._schedule.async_subscribe(self.async_write_ha_state))
+        if self.entity_description.key == "advanced_pending":
+            self.async_on_remove(async_dispatcher_connect(
+                self.hass, diagnostic_signal(self._entry_id), self.async_write_ha_state,
+            ))
+        else:
+            self.async_on_remove(self._schedule.async_subscribe(self.async_write_ha_state))
 
     @property
     def available(self) -> bool:
         return (
-            self.entity_description.key in {"calendar_received_at", "calendar_freshness"}
+            self.entity_description.key in _DIAGNOSTICS
             or self._schedule.receiver.current is not None
         )
 
@@ -167,6 +183,11 @@ class HoreveilSensor(SensorEntity):
                 return self._schedule.receiver.received_at
             case "calendar_freshness":
                 return self._schedule.receiver.freshness
+            case "calendar_forecast_until":
+                return self._schedule.receiver.forecast_until
+            case "advanced_pending":
+                scheduler = self._schedule._hass.data.get(SCHEDULERS, {}).get(self._entry_id)
+                return scheduler.pending_count if scheduler is not None else 0
         return None
 
     @property

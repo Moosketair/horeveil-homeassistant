@@ -11,6 +11,7 @@ from homeassistant.exceptions import HomeAssistantError
 
 from .catalog import positive_number
 from .const import DOMAIN, STATE_ENTRIES
+from .diagnostic_journal import observe
 from .pairing import _BackupExcludedStore
 from .realtime import event_uuid
 from .state_snapshot import SCOPES, decode_state
@@ -174,6 +175,13 @@ class StateReceiver:
             self._project(entry_id, stream, None)
             raise
         self._project(entry_id, stream, (replace(snapshot, target_epoch=epoch), received))
+        if result == "accepted":
+            details = {"entry": entry_id, "phone": pairing, "stream": stream,
+                       "revision": snapshot.revision, "generation": snapshot.generation}
+            if not snapshot.scope or (guard is not None and set(guard["scope"]) - snapshot.scope):
+                observe(self._hass, "states", "sharing_disabled" if not snapshot.scope else "sharing_changed", **details)
+            if guard is not None and guard["generation"] != snapshot.generation:
+                observe(self._hass, "states", "generation_changed", **details)
         return HTTPStatus.OK, {"result": result, "revision": snapshot.revision,
                                "consent_generation": snapshot.generation, "digest": snapshot.digest}
 

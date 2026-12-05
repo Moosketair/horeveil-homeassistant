@@ -1,10 +1,12 @@
 # Horéveil pour Home Assistant
 
-[English release notes](docs/RELEASE_0.5.2-beta.3.en.md)
+[English release notes](docs/RELEASE_0.5.3-beta.1.en.md) · [English diagnostics guide](docs/DIAGNOSTICS.en.md)
 
-Le candidat local **0.5.3-beta.1** ajoute les automatisations avancées et le contrat signé `horeveil_state` v2. [Notes du candidat](docs/RELEASE_0.5.3-beta.1.md) · [English candidate release notes](docs/RELEASE_0.5.3-beta.1.en.md)
+La préversion **0.5.3-beta.1** ajoute les automatisations avancées et le contrat signé `horeveil_state` v2. [Notes de la préversion](docs/RELEASE_0.5.3-beta.1.md) · [English release notes](docs/RELEASE_0.5.3-beta.1.en.md)
 
-Horéveil reçoit les instantanés `calendar_snapshot` v1 de l’application Android par synchronisation directe ou via un relais local comme Node-RED. Chaque entrée expose un calendrier en lecture seule et quatre capteurs alimentés par son dernier instantané valide.
+Le macro-lot 03 ajoute localement un journal et des capteurs de diagnostic Home Assistant. [Guide des diagnostics](docs/GUIDE_DIAGNOSTICS.md) · [Projet de notes 0.5.4-beta.1](docs/RELEASE_0.5.4-beta.1.md)
+
+Horéveil reçoit les instantanés `calendar_snapshot` v1 de l’application Android par synchronisation directe ou via un relais local comme Node-RED. Chaque entrée expose un calendrier en lecture seule et des capteurs alimentés par son dernier instantané valide.
 
 La version **0.4.0** requiert **Home Assistant 2026.10.0** ou ultérieur. Elle ajoute la synchronisation automatique du calendrier par association HTTPS signée et le choix des réveils à partager. Le panneau natif Horéveil permet d’identifier et de renommer les téléphones, de choisir une source par entrée et de révoquer une association. Le webhook local historique reste disponible.
 

@@ -13,11 +13,13 @@ from homeassistant.util import dt as dt_util
 
 from .calendar_event import DISPLAY_DURATION
 from .const import CATALOG_ENTRIES, DOMAIN, STATE_ENTRIES
+from .diagnostic_journal import observe
 from .schedule_runtime import schedule_changed, schedule_forget_targets
 from .state_snapshot import RUNTIME_TTL
 
 UNKNOWN = (False, None, None)
 _TIMESTAMP_TRIGGER_GRACE = timedelta(seconds=1)
+FORECAST_VALIDITY = ["valid", "expired", "not_shared", "unknown_coverage", "not_yet_valid"]
 _CONFIGURATION_KEYS = {
     "state_category_enabled", "state_mode_filtering", "state_selected_mode", "state_selected_mode_name",
 }
@@ -41,6 +43,8 @@ class PhoneProjection:
         self.by_id = {row.occurrence_id: row for row in snapshot.occurrences}
         self._forecast_indexes = {}
         self.target_metadata = {}
+        self.forecast = None
+        self.forecast_validity = None
         self.rows = defaultdict(list)
         for row in snapshot.occurrences:
             if row.category_id is not None:
@@ -75,6 +79,9 @@ class PhoneProjection:
         self.nap = None
         self.absences = None
         self.forecast = self.snapshot.forecast_until is not None and now < self.snapshot.forecast_until
+        self.forecast_validity = self.diagnostic_validity(now)
+        if self.forecast_validity == "not_yet_valid":
+            self.deadlines.append(self.snapshot.generated_at)
         if self.forecast:
             self.deadlines.append(self.snapshot.forecast_until)
             self._schedule_forecast(now)
@@ -85,6 +92,18 @@ class PhoneProjection:
         if self.snapshot.absences_until is not None and now < self.snapshot.absences_until:
             self.deadlines.append(self.snapshot.absences_until)
             self._schedule_absences(now)
+
+    def diagnostic_validity(self, now):
+        snapshot = self.snapshot
+        if "forecast" not in snapshot.scope:
+            return "not_shared"
+        if snapshot.forecast_until is None:
+            return "unknown_coverage"
+        if now >= snapshot.forecast_until:
+            return "expired"
+        if snapshot.targets is not None and now < snapshot.generated_at:
+            return "not_yet_valid"
+        return "valid"
 
     def _schedule_forecast(self, now):
         for identity, (rows, target_limits) in self.targets.items():
@@ -191,6 +210,10 @@ class PhoneProjection:
             return _known(value, {"periods": _period_details(active)})
         if key == "state_received_at":
             return _known(self.received)
+        if key == "state_forecast_validity":
+            return _known(self.forecast_validity)
+        if key == "state_forecast_until":
+            return _known(self.snapshot.forecast_until)
         return UNKNOWN
 
 
@@ -201,6 +224,7 @@ class StateProjection:
         self.hass = hass
         self.entry_id = entry_id
         self.phones = {}
+        self.withdrawals = {}
         self.forecast_streams = None
         self._platforms = {}
         self._pending = set()
@@ -232,6 +256,11 @@ class StateProjection:
     @callback
     def update(self, stream, record):
         current = self.phones.get(stream)
+        if record is not None and not record[0].scope:
+            snapshot, received = record
+            self.withdrawals[stream] = (received, snapshot.revision, snapshot.generation, snapshot.targets is not None)
+        else:
+            self.withdrawals.pop(stream, None)
         if record is not None and record[0].scope:
             snapshot, received = record
             if current is not None and current.snapshot.digest == snapshot.digest:
@@ -257,6 +286,7 @@ class StateProjection:
     @callback
     def invalidate(self):
         self.forecast_streams = None
+        self.withdrawals.clear()
         for stream in tuple(self.phones):
             self.update(stream, None)
 
@@ -283,7 +313,11 @@ class StateProjection:
         now = dt_util.utcnow()
         deadlines = []
         for stream, phone in self.phones.items():
+            prior_forecast = phone.forecast
             phone.current(now)
+            if prior_forecast is True and not phone.forecast:
+                observe(self.hass, "states", "forecast_expired", entry=self.entry_id, stream=stream,
+                        revision=phone.snapshot.revision, generation=phone.snapshot.generation)
             deadlines.extend(phone.deadlines)
             async_dispatcher_send(self.hass, self.signal(stream))
         if deadlines:

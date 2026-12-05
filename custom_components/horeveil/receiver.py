@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
 from secrets import compare_digest
 from uuid import UUID
@@ -13,6 +13,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN, RELAY_HEADER
+from .diagnostic_journal import observe
 from .snapshot import MAX_BYTES, Snapshot, decode_snapshot
 from .storage import HoreveilStore, StoreReadError, async_load_store
 
@@ -79,6 +80,7 @@ class SnapshotReceiver:
     def __init__(self, hass: HomeAssistant, store: Store, token: str, entry_id: str) -> None:
         self.update_signal = f"{DOMAIN}_snapshot_updated_{entry_id}"
         self._hass = hass
+        self.entry_id = entry_id
         self._store = store
         self._token = token
         self._lock = asyncio.Lock()
@@ -112,6 +114,18 @@ class SnapshotReceiver:
     def current(self) -> Snapshot | None:
         """Return a snapshot only while it is fresh."""
         return self._last if self.freshness == "fresh" else None
+
+    @property
+    def forecast_until(self) -> datetime | None:
+        if self._last is not None:
+            seconds, nanos = self._last.expires_at
+            return seconds + timedelta(microseconds=(nanos + 999) // 1000)
+        return None
+
+    def note_expiry(self):
+        if self.freshness == "expired":
+            observe(self._hass, "calendar", "forecast_expired", entry=self.entry_id, phone=self.direct_source,
+                    revision=self._last.revision)
 
     async def async_restore(self) -> None:
         """Restore the payload and its source/revision watermark."""
@@ -178,32 +192,40 @@ class SnapshotReceiver:
             self._direct_watermarks = watermarks
             if changed:
                 self._hide_snapshot()
+                observe(self._hass, "calendar", "source_changed" if pairing_id else "source_dissociated",
+                        entry=self.entry_id, phone=pairing_id)
             return True
 
     def _hide_snapshot(self) -> None:
         self._last = self.received_at = None
         async_dispatcher_send(self._hass, self.update_signal)
 
+    def _result(self, status, code, pairing_id=None, snapshot=None):
+        observe(self._hass, "calendar", code, entry=self.entry_id, phone=pairing_id, status=int(status),
+                revision=snapshot.revision if snapshot is not None else None, schema=1 if snapshot is not None else None)
+        return _reply(status, code)
+
     async def _commit(self, snapshot: Snapshot, pairing_id: UUID | None = None) -> web.Response:
+        observe(self._hass, "calendar", "received", entry=self.entry_id, phone=pairing_id, revision=snapshot.revision)
         async with self._lock:
             if self._closed or self._storage_uncertain or self._hass.is_stopping:
-                return _reply(HTTPStatus.SERVICE_UNAVAILABLE, "receiver_unavailable")
+                return self._result(HTTPStatus.SERVICE_UNAVAILABLE, "receiver_unavailable", pairing_id, snapshot)
             if self.direct_source != pairing_id:
-                return _reply(HTTPStatus.FORBIDDEN, "source_not_authorized")
+                return self._result(HTTPStatus.FORBIDDEN, "source_not_authorized", pairing_id, snapshot)
             last = self._last
             if last:
                 if snapshot.installation_id != last.installation_id:
-                    return _reply(HTTPStatus.CONFLICT, "different_installation")
+                    return self._result(HTTPStatus.CONFLICT, "different_installation", pairing_id, snapshot)
                 if snapshot.revision < last.revision:
-                    return _reply(HTTPStatus.CONFLICT, "old_revision")
+                    return self._result(HTTPStatus.CONFLICT, "old_revision", pairing_id, snapshot)
                 if snapshot.revision == last.revision:
                     equal = await self._hass.async_add_executor_job(snapshot.same_content, last)
                     if equal:
-                        return _reply(HTTPStatus.OK, "duplicate")
-                    return _reply(HTTPStatus.CONFLICT, "revision_conflict")
+                        return self._result(HTTPStatus.OK, "duplicate", pairing_id, snapshot)
+                    return self._result(HTTPStatus.CONFLICT, "revision_conflict", pairing_id, snapshot)
             watermark = self._direct_watermarks.get(str(pairing_id), 0)
             if pairing_id is not None and snapshot.revision <= watermark:
-                return _reply(HTTPStatus.CONFLICT, "old_revision")
+                return self._result(HTTPStatus.CONFLICT, "old_revision", pairing_id, snapshot)
 
             received_at = datetime.now(UTC)
             stored = {
@@ -222,19 +244,19 @@ class SnapshotReceiver:
                 persisted = await self._store.async_load()
             except Exception:
                 self._storage_uncertain = True
-                return _reply(HTTPStatus.SERVICE_UNAVAILABLE, "storage_unavailable")
+                return self._result(HTTPStatus.SERVICE_UNAVAILABLE, "storage_unavailable", pairing_id, snapshot)
             if self._hass.is_stopping:
-                return _reply(HTTPStatus.SERVICE_UNAVAILABLE, "receiver_unavailable")
+                return self._result(HTTPStatus.SERVICE_UNAVAILABLE, "receiver_unavailable", pairing_id, snapshot)
             if persisted != stored:
                 expected = last.raw if last else None
                 previous = persisted.get("snapshot") if isinstance(persisted, dict) else None
                 self._storage_uncertain = previous != expected
-                return _reply(HTTPStatus.SERVICE_UNAVAILABLE, "storage_unavailable")
+                return self._result(HTTPStatus.SERVICE_UNAVAILABLE, "storage_unavailable", pairing_id, snapshot)
             self._last = snapshot
             self._direct_watermarks = watermarks
             self.received_at = received_at
             async_dispatcher_send(self._hass, self.update_signal)
-            return _reply(HTTPStatus.OK, "accepted")
+            return self._result(HTTPStatus.OK, "accepted", pairing_id, snapshot)
 
     async def async_handle_direct(
         self, body: bytes, pairing_id: UUID, installation_id: UUID, *,
@@ -242,15 +264,15 @@ class SnapshotReceiver:
     ) -> web.Response:
         """Accept a verified association's snapshot while its registry lock is held."""
         if self.direct_source != pairing_id:
-            return _reply(HTTPStatus.FORBIDDEN, "source_not_authorized")
+            return self._result(HTTPStatus.FORBIDDEN, "source_not_authorized", pairing_id)
         try:
             snapshot = await self._hass.async_add_executor_job(decode_snapshot, body)
         except Exception:
-            return _reply(HTTPStatus.BAD_REQUEST, "invalid_snapshot")
+            return self._result(HTTPStatus.BAD_REQUEST, "invalid_snapshot", pairing_id)
         if snapshot.installation_id != str(installation_id):
-            return _reply(HTTPStatus.FORBIDDEN, "different_installation")
+            return self._result(HTTPStatus.FORBIDDEN, "different_installation", pairing_id, snapshot)
         if snapshot.expired_at(datetime.now(UTC)):
-            return _reply(HTTPStatus.CONFLICT, "expired_snapshot")
+            return self._result(HTTPStatus.CONFLICT, "expired_snapshot", pairing_id, snapshot)
         response = await self._commit(snapshot, pairing_id)
         if (on_accepted is not None and response.status == HTTPStatus.OK
                 and self._last is not None and snapshot.raw == self._last.raw):
@@ -260,28 +282,28 @@ class SnapshotReceiver:
     async def async_handle(self, _hass, _webhook_id, request: web.Request) -> web.Response:
         """Authenticate and validate before committing any state."""
         if request.method != "POST":
-            return _reply(HTTPStatus.METHOD_NOT_ALLOWED, "post_required")
+            return self._result(HTTPStatus.METHOD_NOT_ALLOWED, "post_required")
         tokens = request.headers.getall(RELAY_HEADER, ())
         if (
             len(tokens) != 1
             or not tokens[0].isascii()
             or not compare_digest(tokens[0], self._token)
         ):
-            return _reply(HTTPStatus.FORBIDDEN, "unauthorized")
+            return self._result(HTTPStatus.FORBIDDEN, "unauthorized")
         try:
             body = await async_read_snapshot_body(request)
             snapshot = await self._hass.async_add_executor_job(decode_snapshot, body)
         except SnapshotRequestError as error:
-            return _reply(error.status, error.result)
+            return self._result(error.status, error.result)
         except TimeoutError:
-            return _reply(HTTPStatus.REQUEST_TIMEOUT, "request_timeout")
+            return self._result(HTTPStatus.REQUEST_TIMEOUT, "request_timeout")
         except Exception:
             # Exception messages from HTTP/JSON libraries can include private data.
-            return _reply(HTTPStatus.BAD_REQUEST, "invalid_snapshot")
+            return self._result(HTTPStatus.BAD_REQUEST, "invalid_snapshot")
 
         # A disconnected caller must not cancel a persistent write mid-commit.
         try:
             task = self._hass.async_create_task(self._commit(snapshot))
             return await asyncio.shield(task)
         except Exception:
-            return _reply(HTTPStatus.SERVICE_UNAVAILABLE, "storage_unavailable")
+            return self._result(HTTPStatus.SERVICE_UNAVAILABLE, "storage_unavailable")

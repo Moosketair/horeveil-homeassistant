@@ -13,7 +13,7 @@ from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HassJob, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.util import dt as dt_util
 
@@ -21,8 +21,9 @@ from . import advanced_automation as advanced
 from .catalog_devices import signal
 from .const import CATALOG_ENTRIES, EVENT_RECEIVERS, STATE_ENTRIES
 from .device_trigger import _target
+from .diagnostic_journal import JOURNAL, observe
 from .realtime import event_uuid
-from .schedule_runtime import READY, SCHEDULERS, schedule_store
+from .schedule_runtime import READY, SCHEDULERS, diagnostic_signal, schedule_store
 from .state_snapshot import TARGET_RETENTION
 from .storage import StoreReadError, async_load_store
 
@@ -178,6 +179,7 @@ class Scheduler:
         self.skips = {}
         self.incoming_skips = {}
         self.live_events = set()
+        self.pending_count = 0
         self.coverage_resets = set()
         self.loaded = False
         self.unlisten = None
@@ -213,6 +215,7 @@ class Scheduler:
             for binding in self.bindings.values():
                 binding.armed.clear()
             self.live_events.clear()
+            self._set_pending(0)
         self.changed()
 
     @callback
@@ -260,7 +263,60 @@ class Scheduler:
         self.incoming_skips[key] = [
             fact.occurred_at.isoformat(), (fact.occurred_at + _SPENT_FORECAST).isoformat(),
         ]
+        observe(self.hass, "scheduler", "occurrence_changed", entry=self.entry_id, stream=fact.stream_id,
+                sequence=fact.sequence, kind=fact.event_type)
         self.changed()
+
+    def _set_pending(self, pending):
+        if self.pending_count != pending:
+            self.pending_count = pending
+            if JOURNAL in self.hass.data:
+                async_dispatcher_send(self.hass, diagnostic_signal(self.entry_id))
+
+    def _note(self, code, binding=None, stream=None, reference=None, **details):
+        if JOURNAL not in self.hass.data:
+            return
+        if binding is not None:
+            details.update(kind=binding.kind, offset=int(binding.offset.total_seconds()))
+        if reference is not None:
+            details["reference"] = int(reference.timestamp())
+        observe(self.hass, "scheduler", code, entry=self.entry_id, stream=stream, **details)
+
+    def _note_arms(self, binding, previous, now, reset_streams):
+        if JOURNAL not in self.hass.data:
+            return
+        state = self.hass.data.get(STATE_ENTRIES, {}).get(self.entry_id)
+        next_arms = binding.armed
+        for stream in previous.keys() | next_arms.keys():
+            old_generation, before = previous.get(stream, (None, {}))
+            generation, after = next_arms.get(stream, (None, {}))
+            if old_generation == generation and before == after:
+                continue
+            _, sign = advanced.FORECAST_TYPES[binding.kind]
+            added = [at for key, at in after.items() if before.get(key) != at or old_generation != generation]
+            removed = sum(1 for key, at in before.items() if at > now and key not in after)
+            if added:
+                self._note("recalculated" if before else "scheduled", binding, stream,
+                           min(added) - binding.offset * sign, generation=generation, affected=len(added))
+            if removed:
+                phone = state.phones.get(stream) if state else None
+                reason = "indeterminate"
+                if state and state.forecast_streams is not None and stream not in state.forecast_streams:
+                    reason = "source_dissociated"
+                elif stream in reset_streams:
+                    reason = "sharing_changed"
+                elif phone is not None:
+                    snapshot = phone.snapshot
+                    if "forecast" not in snapshot.scope:
+                        reason = "sharing_disabled"
+                    elif snapshot.forecast_until is None:
+                        reason = "coverage_insufficient"
+                    elif snapshot.forecast_until <= now:
+                        reason = "forecast_expired"
+                    elif added:
+                        reason = "recalculated"
+                self._note("cancelled", binding, stream, affected=removed, generation=old_generation)
+                self._note(reason, binding, stream, affected=removed, generation=old_generation)
 
     @callback
     def accepted(self, fact, delivery):
@@ -286,13 +342,19 @@ class Scheduler:
                 continue
             if not binding.offset:
                 self.fire(binding, self.event_data(event))
+                self._note("handed_off", binding, fact.stream_id, stamp, sequence=fact.sequence)
                 continue
             at = stamp + binding.offset
             # Late ingress and local recovery have separate policies.
             if at < now or fact.consent_generation is None:
+                self._note("tolerance_exceeded" if at < now else "indeterminate",
+                           binding, fact.stream_id, stamp, sequence=fact.sequence)
                 continue
             identity = fact.audio_start_episode or fact.event_id
             key = _key(binding.key, fact.stream_id, identity)
+            if key not in self.incoming and key not in self.events:
+                self._note("already_handled" if key in self.spent else "scheduled", binding, fact.stream_id, stamp,
+                           sequence=fact.sequence, generation=fact.consent_generation)
             self.incoming.setdefault(key, event | {"binding": binding.key, "at": at.isoformat()})
             self.live_events.add(key)
         if self.incoming:
@@ -484,9 +546,17 @@ class Scheduler:
         for key, event in tuple(self.events.items()):
             at = _read_time(event["at"])
             binding = bindings.get(event["binding"])
-            if (key in self.spent or now > at + advanced.DAY or not _record_is_authorized(projection, event)):
+            reason = None
+            if key in self.spent:
+                reason = "already_handled"
+            elif now > at + advanced.DAY:
+                reason = "event_expired"
+            elif not _record_is_authorized(projection, event):
+                reason = "sharing_changed"
+            if reason is not None:
                 self.events.pop(key)
                 self.live_events.discard(key)
+                self._note(reason, binding, event["stream"], _read_time(event["origin"]))
                 continue
             if binding is None:
                 next_times.append(at + advanced.DAY + timedelta(seconds=1))
@@ -495,6 +565,8 @@ class Scheduler:
             if scope is None or not _event_matches(binding, projection, scope, event):
                 self.events.pop(key)
                 self.live_events.discard(key)
+                self._note("filter_mismatch" if scope is not None else "cancelled",
+                           binding, event["stream"], _read_time(event["origin"]))
                 continue
             if at > now:
                 if event.get("suspended"):
@@ -507,6 +579,9 @@ class Scheduler:
             self.live_events.discard(key)
             if not event.get("suspended") and maximum_lateness and now - at <= maximum_lateness:
                 yield Due(key, binding, event["stream"], at, event)
+            else:
+                self._note("cancelled" if event.get("suspended") else "tolerance_exceeded",
+                           binding, event["stream"], _read_time(event["origin"]))
 
     async def load(self):
         document = await async_load_store(self.store)
@@ -594,6 +669,8 @@ class Scheduler:
             for binding in self.bindings.values():
                 binding.armed.clear()
             self.live_events.clear()
+            self._set_pending(0)
+            self._note("schedule_error")
             _LOG.warning("Horéveil local deadlines suspended after a scheduling or storage error")
             recoverable = isinstance(err, (HomeAssistantError, OSError)) and getattr(
                 err, "reason", None,
@@ -628,12 +705,16 @@ class Scheduler:
                     self.events[key] = event | {"suspended": True}
         bindings = {}
         for binding in self.bindings.values():
+            previous = binding.armed
             projection, scope = self.scoped(binding)
             if scope is None:
-                binding.armed.clear()
+                binding.armed = {}
+                if previous:
+                    self._note("cancelled", binding, affected=sum(len(arms) for _, arms in previous.values()))
                 continue
             if binding.kind in advanced.FORECAST_TYPES:
                 due.extend(self._forecast_due(binding, projection, scope, now, next_times))
+                self._note_arms(binding, previous, now, target_resets)
             else:
                 bindings[binding.key] = binding
         projection = self.hass.data.get(CATALOG_ENTRIES, {}).get(self.entry_id)
@@ -642,6 +723,7 @@ class Scheduler:
         claimed = {}
         for item in sorted(due, key=lambda item: item.at):
             if item.key in self.spent:
+                self._note("already_handled", item.binding, item.stream)
                 continue
             retention = _SPENT_FORECAST if item.binding.kind in advanced.FORECAST_TYPES else advanced.DAY
             self.spent[item.key] = (now + retention).isoformat()
@@ -671,6 +753,9 @@ class Scheduler:
                 await self._save_document(self.document())
                 self.dirty = True
         if self.ready and not self.hass.is_stopping:
+            pending = sum(len(arms) for binding in self.bindings.values() for _, arms in binding.armed.values())
+            pending += sum(key in self.events and not self.events[key].get("suspended") for key in self.live_events)
+            self._set_pending(pending)
             next_times.extend(_read_time(stamp) for stamp in self.spent.values())
             next_times.extend(_read_time(row[2]) for row in self.known.values())
             next_times.extend(_read_time(row[1]) for row in self.skips.values())
@@ -703,12 +788,20 @@ class Scheduler:
         if binding.kind in advanced.FORECAST_TYPES:
             if (data := self._current_forecast_data(due, scope, now)) is not None:
                 self.fire(binding, data | {"scheduled_at": due.at.isoformat()})
+                clock, _ = advanced.FORECAST_TYPES[binding.kind]
+                self._note("handed_off", binding, due.stream, _read_time(data[clock]), generation=due.generation)
+                if now - due.at > advanced.NORMAL_LATENESS:
+                    self._note("caught_up", binding, due.stream, _read_time(data[clock]), generation=due.generation)
                 return True
         elif (self.entry_id in self.hass.data.get(EVENT_RECEIVERS, {})
               and _record_is_authorized(projection, due.data)
               and _event_matches(binding, projection, scope, due.data)):
             self.fire(binding, self.event_data(due.data) | {"scheduled_at": due.at.isoformat()})
+            self._note("handed_off", binding, due.stream, _read_time(due.data["origin"]))
+            if now - due.at > advanced.NORMAL_LATENESS:
+                self._note("caught_up", binding, due.stream, _read_time(due.data["origin"]))
             return True
+        self._note("indeterminate", binding, due.stream)
         return False
 
     def fire(self, binding, data):

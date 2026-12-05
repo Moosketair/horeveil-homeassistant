@@ -4,8 +4,11 @@ import asyncio
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 import json
+import os
+from pathlib import Path
 from statistics import median
 from time import perf_counter
+from tempfile import TemporaryDirectory
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -315,6 +318,20 @@ class SchedulerQualification(unittest.IsolatedAsyncioTestCase):
             stream = streams[index % len(streams)]
             self.bind("before_target", key=f"rule-{index}", offset=30 + index, tolerance=1800,
                       alarm=f"{stream}/{uid(100 + index % 100)}")
+        journal = None
+        if os.environ.get("HOREVEIL_DIAGNOSTIC_BENCH"):
+            from custom_components.horeveil.diagnostic_journal import DiagnosticJournal, JOURNAL, RETENTION, export_rows
+
+            folder = Path(self.enterContext(TemporaryDirectory(dir=Path.cwd() / ".venv")))
+            self.hass.config = SimpleNamespace(path=folder.joinpath)
+            self.hass.loop = asyncio.get_running_loop()
+            self.hass.async_add_executor_job = asyncio.to_thread
+            self.hass.async_create_background_task = self.hass.async_create_task
+            clock = [self.now.timestamp()]
+            journal = DiagnosticJournal(self.hass, clock=lambda: clock[0])
+            self.hass.data[JOURNAL] = journal
+            self.enterContext(patch.object(scheduler, "async_dispatcher_send"))
+            self.addAsyncCleanup(journal.close, None)
         started = perf_counter()
         await self.refresh()
         initial = perf_counter() - started
@@ -327,6 +344,30 @@ class SchedulerQualification(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.engine.known), 120)
         print(f"18,000 occurrences, 120 rules, 1 timer: cold {initial * 1000:.1f} ms, "
               f"median {median(samples) * 1000:.1f} ms, {len(json.dumps(self.store.data)):,} B")
+        if journal is not None:
+            self.assertEqual(self.engine.pending_count, 120)
+            self.assertEqual(len(await journal.read()), 120)
+            started = perf_counter()
+            for _ in range(1000):
+                journal.record("status", "receiver_unavailable", status=503)
+            aggregation = perf_counter() - started
+            self.assertEqual(len(await journal.read()), 121)
+            self.assertFalse(journal.path.exists())
+            started = perf_counter()
+            await journal.flush()
+            flush = perf_counter() - started
+            size = journal.path.stat().st_size
+            started = perf_counter()
+            json.dumps(export_rows(await journal.read())[0])
+            export = perf_counter() - started
+            clock[0] += RETENTION
+            started = perf_counter()
+            await journal.flush()
+            cleanup = perf_counter() - started
+            self.assertEqual(journal.path.read_bytes(), b"[]")
+            print(f"Journal: 1 write for 121 rows ({size:,} B), flush {flush * 1000:.2f} ms, "
+                  f"1,000 repeated errors {aggregation * 1000:.2f} ms, export {export * 1000:.2f} ms, "
+                  f"cleanup {cleanup * 1000:.2f} ms")
 
     async def test_conditions_coverage_and_no_mode(self):
         criteria = {"type": "forecast_absent", "window": {"hours": 8}}

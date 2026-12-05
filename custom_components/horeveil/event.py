@@ -75,12 +75,14 @@ class LiveEvents(EventEntity):
                 self.async_write_ha_state()
 
     @callback
-    def async_publish(self, event: RealtimeEvent, delivery: str) -> None:
+    def async_publish(self, event: RealtimeEvent, delivery: str) -> bool:
         if self._ready and self.available:
             self._last_stream = event.stream_id
             self._last_data = event.attributes | {"delivery": delivery}
             self._trigger_event(event.event_type, self._last_data)
             self.async_write_ha_state()
+            return True
+        return False
 
 
 class HoreveilEvents(LiveEvents):

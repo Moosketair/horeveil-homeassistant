@@ -8,6 +8,7 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from .const import DOMAIN, PAIRING_RUNTIME
+from .diagnostic_journal import observe
 from .schedule_runtime import schedule_changed, schedule_invalidate
 
 
@@ -298,12 +299,16 @@ class CatalogDevices:
     @callback
     def publish(self, event, delivery):
         schedule_invalidate(self.hass, self.entry.entry_id, event)
-        self._global.async_publish(event, delivery)
+        published = bool(self._global.async_publish(event, delivery))
+        category_published = False
         catalog = self.catalogs.get(event.stream_id)
         if catalog is not None and event.consent_generation == catalog.generation:
             category = event.attributes.get("category_id")
             if (entity := self._entities.get((event.stream_id, category))) is not None:
-                entity.async_publish(event, delivery)
+                category_published = bool(entity.async_publish(event, delivery))
+        observe(self.hass, "events", "published" if published or category_published else "accepted_without_publication",
+                entry=self.entry.entry_id, stream=event.stream_id, sequence=event.sequence,
+                generation=event.consent_generation, kind=event.event_type, affected=published + category_published)
         async_dispatcher_send(self.hass, signal(self.entry.entry_id), event, delivery)
 
     def current_generation(self, event):
