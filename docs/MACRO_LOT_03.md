@@ -2,7 +2,9 @@
 
 ## Verdict
 
-**Partiel.** Les diagnostics Home Assistant sont livrés localement sur la branche `codex/03-diagnostics-fiabilite`. La reprise Android à réseau inchangé a convergé sur API 26 avec le nouveau récepteur. Le redémarrage avec retrait en attente sur API 37 reste inconclusif après un incident ADB reproduit. L’audit a relevé un P2 Android sur les refus 403 durables d’un intermédiaire HTTP. La version installable **0.5.4-beta.1** reste conditionnée à ces réserves et à la recette commune. Les notes FR/EN sont prêtes à relire.
+**Qualifié pour la préversion.** Le dernier cycle Android a levé les réserves du statut HTTP 403 et du retrait après redémarrage API 37 sur le récepteur Home Assistant exact `8974b2a6685f`. Le `main` Android livré à `b8811980a9dc14eff259b7e4d79e083eca6c4209` diffère du candidat `c844d942e756d1682a2628722a9f8a99c5ff1794` uniquement par trois fichiers de documentation. L’APK qualifié 2.7.4 build 2, Room 22, embarque `1abdf301500e` et son SHA-256 est `8424EDAB0DF7C57F927678E4104F26B6311CFB4FD6E3DED316559A795D8D9A87`. La recette Galaxy S25+ et l’observation de plus de 48 heures sont favorables pour Android. La recette physique du couple avec Home Assistant 0.5.4 reste à effectuer. [CI Android](https://github.com/Moosketair/horeveil-android/actions/runs/47947603766)
+
+Les références et réserves ci-dessous décrivent la qualification Home Assistant initiale, avant le dernier cycle correctif Android.
 
 | Référence | Valeur |
 | --- | --- |
