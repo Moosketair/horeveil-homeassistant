@@ -163,12 +163,24 @@ def _forecast_choices(hass, projection, scope):
         alarms = {row.alarm_id: _ForecastChoice(row.alarm_id, row.name, row.category_id)
                   for row in snapshot.occurrences}
         modes = {}
-        if (catalog := projection.catalogs.get(stream)) is not None and catalog.share_modes:
-            modes.update({key: _ForecastChoice(key, item.label, item.category_id)
-                          for key, item in catalog.modes.items() if item.category_id in categories})
+        if (catalog := advanced.forecast_catalog(projection, snapshot)) is not None:
+            names_allowed = catalog.share_names and "labels" in snapshot.scope
+            for key, item in catalog.alarms.items():
+                if not advanced.forecast_catalog_source(snapshot, item.category_id):
+                    continue
+                label = item.label if names_allowed else None
+                current = alarms.get(key)
+                if current is None or (current.label is None and label is not None
+                                       and current.category_id == item.category_id):
+                    alarms[key] = _ForecastChoice(key, label, item.category_id)
+            if catalog.share_modes:
+                modes.update({key: _ForecastChoice(key, item.label if names_allowed else None, item.category_id)
+                              for key, item in catalog.modes.items()
+                              if advanced.forecast_catalog_source(snapshot, item.category_id)})
         for key, row in snapshot.categories.items():
             if (config := row.configuration) is not None and (mode := config["mode_id"]) is not None:
-                modes.setdefault(mode, _ForecastChoice(mode, config["mode_label"], key))
+                if mode not in modes or modes[mode].label is None:
+                    modes[mode] = _ForecastChoice(mode, config["mode_label"], key)
         yield stream, _ForecastChoices(categories, alarms, modes)
 
 

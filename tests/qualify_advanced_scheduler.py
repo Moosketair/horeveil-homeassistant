@@ -2,6 +2,7 @@
 
 import asyncio
 from copy import deepcopy
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 import json
 import os
@@ -19,13 +20,15 @@ import probatio
 from homeassistant.core import HassJob
 
 from custom_components.horeveil import advanced_automation as advanced, advanced_scheduler as scheduler
-from custom_components.horeveil.catalog import parse_catalog
+from custom_components.horeveil import device_condition, device_trigger
+from custom_components.horeveil.catalog import Catalog, CatalogItem, parse_catalog
 from custom_components.horeveil.const import CATALOG_ENTRIES, EVENT_RECEIVERS, STATE_ENTRIES
 from custom_components.horeveil.device_trigger import TRIGGER_SCHEMA
+from custom_components.horeveil.diagnostic_journal import JOURNAL, DiagnosticJournal
 from custom_components.horeveil.realtime import parse_event
 from custom_components.horeveil.schedule_runtime import SCHEDULERS
 from custom_components.horeveil.state_entities import PhoneProjection
-from custom_components.horeveil.state_snapshot import StateCategory, StateOccurrence, StateSnapshot
+from custom_components.horeveil.state_snapshot import ForecastTargets, StateAbsence, StateCategory, StateOccurrence, StateSnapshot
 from realtime_fixture import synthetic_event, stamp
 
 
@@ -390,6 +393,258 @@ class SchedulerQualification(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(check(criteria | {"mode": advanced.NONE}))
         self.project(expires=self.now)
         self.assertFalse(check())
+
+    def set_selector_catalog(self, alarms, *, stream=None, generation=1, names=True, modes=True):
+        stream = stream or self.stream
+        categories = {key: CatalogItem(key, "Catégorie de recette" if names else None)
+                      for key in {self.category, *(item.category_id for item in alarms if item.category_id)}}
+        other_mode = uid(20)
+        self.catalog.catalogs[stream] = Catalog(
+            self.installation, stream, generation, generation, True, names, modes, frozenset({"ringing"}),
+            categories, {item.id: item for item in alarms},
+            {other_mode: CatalogItem(other_mode, "Mode de recette" if names else None, self.category)}
+            if modes else {}, str(generation),
+        )
+
+    def set_selector_forecast(self, *rows, stream=None, labels=True, uncategorized=True, enabled=True,
+                              coverage_start=None, valid=True, v2=True, generation=1, revision=1, digest="1"):
+        stream = stream or self.stream
+        self.project(*rows, stream=stream, expires=self.now + timedelta(days=2) if valid else self.now,
+                     generation=generation, digest=digest)
+        snapshot = self.state.phones[stream].snapshot
+        category = snapshot.categories[self.category]
+        sources = {self.category: coverage_start or snapshot.generated_at}
+        if uncategorized:
+            sources[None] = sources[self.category]
+        snapshot = replace(
+            snapshot, revision=revision, scope=snapshot.scope | ({"labels"} if labels else set()),
+            categories={self.category: replace(category, configuration=category.configuration | {"enabled": enabled})},
+            targets=ForecastTargets(sources, {}) if v2 else None,
+            target_epoch=1 if v2 else None,
+        )
+        self.state.phones[stream] = PhoneProjection(snapshot, self.now)
+
+    def enable_selector_api(self, *, language="fr"):
+        self.catalog.localized = lambda fr, en: fr if language == "fr" else en
+        self.catalog.item_name = lambda kind, item: item.label or f"{kind} {item.id[-4:]}"
+        self.catalog.phone_name = lambda stream: f"Téléphone {stream[-4:]}"
+        self.enterContext(patch.object(device_trigger, "_target",
+                                      side_effect=lambda *args: (self.device, self.catalog, self.scope)))
+        self.enterContext(patch.object(device_condition, "_target", side_effect=device_trigger._target))
+        self.enterContext(patch.object(device_trigger, "dt_util", SimpleNamespace(utcnow=lambda: self.now)))
+        self.enterContext(patch.object(device_condition, "dt_util", device_trigger.dt_util))
+
+    async def selector_options(self, kind, field="alarm", **config):
+        config.update(type=kind, device_id="device")
+        capabilities = (device_condition.async_get_condition_capabilities if kind in advanced.CONDITION_TYPES
+                        else device_trigger.async_get_trigger_capabilities)
+        fields = (await capabilities(self.hass, config))["extra_fields"].schema
+        return {option["value"]: option["label"] for option in fields[field].config["options"]}
+
+    async def test_03s_catalog_alarms_are_selectable_without_occurrences(self):
+        self.enable_selector_api()
+        self.scope = (self.stream, None)
+        target = self.now + timedelta(minutes=5)
+        # The projection omits these four catalogue items when Android suppresses or postpones their ringing.
+        disabled = CatalogItem(uid(30), "Désactivé", self.category)
+        other_mode = CatalogItem(uid(31), "Autre mode", self.category, assigned_mode_id=uid(20))
+        absence = CatalogItem(uid(32), "Absence", self.category)
+        beyond = CatalogItem(uid(33), "Hors horizon", self.category)
+        active = CatalogItem(self.alarm, "Actif", self.category)
+        uncategorized = CatalogItem(uid(34), "Sans parent")
+        outside = CatalogItem(uid(35), "Privé", uid(36))
+        self.set_selector_catalog([active, disabled, other_mode, absence, beyond, uncategorized, outside])
+        self.set_selector_forecast(self.row(target, name="Actif"), v2=True)
+        wanted = {f"{self.stream}/{item.id}" for item in (active, disabled, other_mode, absence, beyond, uncategorized)}
+        for kind in (*advanced.FORECAST_TYPES, *advanced.CONDITION_TYPES):
+            self.assertEqual((await self.selector_options(kind)).keys(), wanted | {advanced.ALL})
+        self.assertEqual((await self.selector_options("before_target", "category")).keys(),
+                         {advanced.ALL, advanced.NONE, f"{self.stream}/{self.category}"})
+        self.assertIn(f"{self.stream}/{outside.category_id}", await self.selector_options("after_ringing", "category"))
+        self.set_selector_forecast(enabled=False)
+        self.assertEqual((await self.selector_options("at_target")).keys(), wanted | {advanced.ALL})
+        self.set_selector_forecast()
+        phone = self.state.phones[self.stream]
+        period = StateAbsence(uid(37), "holiday", "Absence de recette", (self.category,),
+                              self.now - timedelta(days=1), self.now + timedelta(days=1))
+        self.state.phones[self.stream] = PhoneProjection(replace(
+            phone.snapshot, scope=phone.snapshot.scope | {"absences"}, periods=(period,),
+            absences_until=phone.snapshot.forecast_until,
+        ), self.now)
+        self.assertIn(f"{self.stream}/{absence.id}", await self.selector_options("at_target"))
+        self.assertIn("at_target", {row["type"] for row in await device_trigger.async_get_triggers(self.hass, "device")})
+        self.assertEqual({row["type"] for row in await device_condition.async_get_conditions(self.hass, "device")},
+                         set(advanced.CONDITION_TYPES))
+
+        self.scope = (self.stream, self.category)
+        self.assertEqual((await self.selector_options("forecast_present")).keys(),
+                         (wanted - {f"{self.stream}/{uncategorized.id}"}) | {advanced.ALL})
+        self.assertIn(f"{self.stream}/{other_mode.id}", await self.selector_options("after_ringing"))
+        self.assertIn(f"{self.stream}/{other_mode.id}", await self.selector_options("alarm_started"))
+        self.assertIn(f"{self.stream}/{uid(20)}", await self.selector_options("at_target", "mode"))
+        self.assertIn(f"{self.stream}/{uid(20)}", await self.selector_options("mode_changed", "new_mode"))
+
+    async def test_03s_independent_grants_rename_and_withdrawal(self):
+        self.enable_selector_api(language="en")
+        self.scope = (None, None)
+        target = self.now + timedelta(minutes=5)
+        catalogued = CatalogItem(self.alarm, "Homonyme", self.category)
+        only_forecast = uid(45)
+        uncategorized = CatalogItem(uid(46), "Autre")
+        other = uid(48)
+        self.set_selector_catalog([catalogued, uncategorized])
+        self.set_selector_forecast(self.row(target, alarm=only_forecast, name="Prévision seule"), uncategorized=False)
+        self.set_selector_catalog([catalogued], stream=other)
+        self.set_selector_forecast(stream=other)
+        value = f"{self.stream}/{self.alarm}"
+        foreign = f"{other}/{self.alarm}"
+        forecast = f"{self.stream}/{only_forecast}"
+        options = await self.selector_options("before_target")
+        self.assertNotEqual(options[value], options[foreign])
+        self.assertEqual(options[forecast], "Prévision seule")
+        self.assertNotIn(f"{self.stream}/{uncategorized.id}", options)
+        self.assertNotIn(f"{self.stream}/{only_forecast}", await self.selector_options("after_ringing"))
+
+        self.set_selector_catalog([replace(catalogued, label="Renommé")], generation=2)
+        self.assertEqual((await self.selector_options("before_target", alarm=value))[value], "Renommé")
+        self.set_selector_forecast(self.row(target, name="Nom de la projection"))
+        self.assertEqual((await self.selector_options("before_target", alarm=value))[value], "Nom de la projection")
+        self.set_selector_forecast(self.row(target, name=None))
+        self.assertEqual((await self.selector_options("before_target", alarm=value))[value], "Renommé")
+        self.set_selector_forecast(labels=False)
+        self.assertEqual((await self.selector_options("before_target", alarm=value))[value], "alarm 0003")
+        self.assertEqual((await self.selector_options("before_target", "mode"))[f"{self.stream}/{uid(20)}"],
+                         "mode 0014")
+        self.set_selector_catalog([replace(catalogued, label=None)], generation=3, names=False, modes=False)
+        self.set_selector_forecast()
+        self.assertEqual((await self.selector_options("before_target", alarm=value))[value], "alarm 0003")
+        self.set_selector_catalog([], generation=4)
+        self.assertNotIn(value, await self.selector_options("before_target"))
+        self.assertEqual((await self.selector_options("before_target", alarm=value))[value], "Unavailable")
+        self.set_selector_catalog([catalogued], generation=5)
+        self.set_selector_forecast(valid=False)
+        self.assertNotIn(value, await self.selector_options("forecast_present"))
+        self.scope = (self.stream, None)
+        self.assertEqual(await device_condition.async_get_conditions(self.hass, "device"), [])
+        self.set_selector_catalog([catalogued, uncategorized], generation=6)
+        self.set_selector_forecast(v2=False)
+        options = await self.selector_options("forecast_present")
+        self.assertIn(value, options)
+        self.assertNotIn(f"{self.stream}/{uncategorized.id}", options)
+        self.set_selector_forecast()
+        # A grant for another installation cannot contribute metadata to this forecast.
+        catalog = self.catalog.catalogs[self.stream]
+        self.catalog.catalogs[self.stream] = replace(catalog, installation_id=uid(49))
+        self.assertNotIn(value, await self.selector_options("forecast_present"))
+
+    async def test_03s_saved_alarm_and_conditions_follow_real_forecast(self):
+        self.enable_selector_api()
+        value = f"{self.stream}/{self.alarm}"
+        config = {"device_id": "device", "alarm": value, "window": {"minutes": 10}}
+        positive = device_condition.async_condition_from_config(self.hass, config | {"type": "forecast_present"})
+        negative = device_condition.async_condition_from_config(self.hass, config | {"type": "forecast_absent"})
+        self.set_selector_catalog([CatalogItem(self.alarm, "Réveil de recette", self.category)])
+        self.assertFalse(negative(self.hass))
+        self.set_selector_forecast(coverage_start=self.now + timedelta(seconds=1))
+        self.assertFalse(negative(self.hass))
+        self.set_selector_forecast(valid=False)
+        self.assertFalse(negative(self.hass))
+        target = self.now + timedelta(minutes=5)
+        self.set_selector_forecast()
+        self.bind("before_target", offset=60, alarm=value)
+        await self.refresh()
+        self.assertFalse(positive(self.hass))
+        self.assertTrue(negative(self.hass))
+        self.assertFalse(self.actions)
+        self.assertFalse(any(binding.armed for binding in self.engine.bindings.values()))
+
+        self.set_selector_forecast(self.row(target))
+        await self.refresh()
+        self.assertTrue(positive(self.hass))
+        self.assertFalse(negative(self.hass))
+        self.now = target - timedelta(minutes=1)
+        await self.refresh()
+        self.assertEqual([key for key, _ in self.actions], ["before_target"])
+
+        self.set_selector_catalog([], generation=2)
+        self.set_selector_forecast(self.row(target + timedelta(minutes=2), alarm=uid(50)))
+        self.assertFalse(positive(self.hass))
+        self.assertFalse(negative(self.hass))
+        unavailable_mode = config | {"type": "forecast_absent", "alarm": advanced.ALL,
+                                     "mode": f"{self.stream}/{uid(50)}"}
+        self.assertFalse(device_condition.async_condition_from_config(self.hass, unavailable_mode)(self.hass))
+        await self.refresh()
+        self.assertEqual(len(self.actions), 1)
+
+    async def test_03s_handoff_counts_across_reload_projection_and_recalculation(self):
+        self.device.config_entry_id = "entry"
+        registry = SimpleNamespace(async_get=lambda _: self.device)
+        self.hass.config = SimpleNamespace(path=lambda *parts: str(Path(*parts)))
+        self.hass.loop = asyncio.get_running_loop()
+        self.enterContext(patch.object(scheduler.device_registry, "async_get", return_value=registry))
+        self.enterContext(patch.object(scheduler, "async_dispatcher_send"))
+        start = self.now
+        for scenario in ("single", "two automations", "reload", "new projection", "recalculation", "two occurrences"):
+            with self.subTest(scenario=scenario):
+                self.now = start
+                self.actions.clear()
+                self.store.data = None
+                self.engine = self.restart()
+                self.hass.data[SCHEDULERS] = {"entry": self.engine}
+                journal = DiagnosticJournal(self.hass, clock=lambda: self.now.timestamp())
+                journal._plan = lambda delay: None
+                self.hass.data[JOURNAL] = journal
+                target = self.now + timedelta(minutes=5)
+                rows = [self.row(target)]
+                if scenario == "two occurrences":
+                    rows.append(self.row(target, alarm=uid(90)))
+                self.set_selector_forecast(*rows, generation=11)
+
+                async def add(owner):
+                    return await scheduler.async_attach(
+                        self.hass, {"device_id": "device", "type": "before_target", "offset": {"seconds": 60}},
+                        lambda: owner, {"domain": "automation", "name": owner, "trigger_data": {"id": "0"}},
+                    )
+
+                remove = await add("first")
+                if scenario == "two automations":
+                    await add("second")
+                await self.refresh()
+                if scenario == "reload":
+                    remove()
+                    remove = await add("first")
+                    await self.refresh()
+                    self.assertEqual(len(self.engine.bindings), 1)
+                if scenario == "new projection":
+                    self.set_selector_forecast(self.row(target, name="Nouveau nom"), digest="2", generation=11,
+                                               revision=2)
+                    await self.refresh()
+                    self.assertEqual(self.timer, target - timedelta(seconds=60))
+                self.now = target - timedelta(seconds=60)
+                await self.refresh()
+                if scenario == "reload":
+                    # A reload after handoff must also respect the existing claim.
+                    remove()
+                    await add("first")
+                    await self.refresh()
+                if scenario == "recalculation":
+                    next_target = target + timedelta(days=1)
+                    row = replace(self.row(next_target), occurrence_id=f"{self.alarm}/2027-03-29")
+                    self.set_selector_forecast(self.row(target), row, digest="2", generation=11, revision=2)
+                    await self.refresh()
+                    self.assertEqual(self.timer, next_target - timedelta(seconds=60))
+                await self.refresh()
+                expected = ["first", "second"] if scenario == "two automations" else ["first"]
+                if scenario == "two occurrences":
+                    expected = ["first", "first"]
+                    self.assertEqual(len({data["occurrence_id"] for _, data in self.actions}), 2)
+                self.assertCountEqual([key for key, _ in self.actions], expected)
+                handed_off = [row for row in journal.rows.values() if row["code"] == "handed_off"]
+                self.assertFalse(journal.unavailable)
+                self.assertEqual(len(handed_off), 1)
+                self.assertEqual(handed_off[0]["count"], len(expected))
+                self.assertEqual(handed_off[0]["reference"], int(target.timestamp()))
+                self.assertEqual(handed_off[0]["generation"], 11)
 
     def test_native_duration_schema(self):
         base = {"platform": "device", "domain": "horeveil", "device_id": "test", "type": "before_target"}

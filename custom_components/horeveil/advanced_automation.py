@@ -97,6 +97,21 @@ def forecasts(hass, projection, scope, now):
             yield stream, phone
 
 
+def forecast_catalog(projection, snapshot):
+    catalog = projection.catalogs.get(snapshot.stream_id)
+    if catalog is not None and catalog.installation_id == snapshot.installation_id:
+        return catalog
+    return None
+
+
+def forecast_catalog_source(snapshot, category):
+    """Check that the forecast authorizes this catalogue item's category."""
+    if snapshot.targets is not None:
+        return category in (snapshot.targets.coverage or {})
+    # V1 has no declaration of the uncategorized source.
+    return category in snapshot.categories
+
+
 def category_selection(config, scope, stream):
     selected = config.get("category", ALL)
     if selected in (ALL, NONE):
@@ -175,6 +190,34 @@ def _covers_window(snapshot, category, mode, now, end):
     )
 
 
+def _references_available(projection, phone, category, config):
+    snapshot = phone.snapshot
+    catalog = forecast_catalog(projection, snapshot)
+    alarm = config.get("alarm", ALL)
+    mode = config.get("mode", ALL)
+
+    def in_category(item_category):
+        return category is None or item_category == (None if category == NONE else category)
+
+    if alarm != ALL:
+        identity = alarm.split("/")[1]
+        rows = phone.forecast_rows("target_at", None, identity)
+        if rows:
+            if not any(in_category(row.category_id) for row in rows):
+                return False
+        elif (catalog is None or (item := catalog.alarms.get(identity)) is None
+              or not in_category(item.category_id) or not forecast_catalog_source(snapshot, item.category_id)):
+            return False
+    if mode not in (ALL, NONE):
+        identity = mode.split("/")[1]
+        if any(in_category(row.id) and row.configuration is not None and row.configuration["mode_id"] == identity
+               for row in snapshot.categories.values()):
+            return True
+        return (catalog is not None and catalog.share_modes and (item := catalog.modes.get(identity)) is not None
+                and in_category(item.category_id) and forecast_catalog_source(snapshot, item.category_id))
+    return True
+
+
 def evaluate_window(hass, projection, scope, config, now):
     """Prove existence, or completeness and absence across every requested source."""
     entry_id = projection.entry.entry_id
@@ -205,6 +248,7 @@ def evaluate_window(hass, projection, scope, config, now):
                     return False
                 if forecast_is_current(hass, entry_id, stream, snapshot, row):
                     return True
-        if negative and _covers_window(snapshot, category, config.get("mode", ALL), now, end):
+        if (negative and _covers_window(snapshot, category, config.get("mode", ALL), now, end)
+                and _references_available(projection, phone, category, config)):
             proved.add(stream)
     return negative and streams == proved

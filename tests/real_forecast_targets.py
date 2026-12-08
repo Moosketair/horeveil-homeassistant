@@ -13,6 +13,7 @@ import ssl
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
+from uuid import uuid4
 
 from aiohttp import ClientSession, TCPConnector, ThreadedResolver
 from playwright.async_api import async_playwright
@@ -44,6 +45,7 @@ async def run(profile, captures):
     alarm = VECTORS["negotiated_planned"]["forecast"]["occurrences"][0]["id"].split("/")[0]
     target = now + timedelta(minutes=1)
     name = "Réveil de continuité"
+    inactive, inactive_name = str(uuid4()), "Réveil désactivé de recette"
 
     def translate(value):
         if isinstance(value, dict):
@@ -103,17 +105,15 @@ async def run(profile, captures):
                 "stream_id": stream, "revision": 1, "consent_generation": 1, "catalog_enabled": True,
                 "share_names": True, "share_modes": False, "families": ["ringing"],
                 "categories": [{"id": source, "label": "Chambre de recette"}],
-                "alarms": [{"id": alarm, "category_id": source, "label": name}], "modes": [],
+                "alarms": [{"id": alarm, "category_id": source, "label": name},
+                           {"id": inactive, "category_id": source, "label": inactive_name}], "modes": [],
             }
             assert (await check_request(client, "POST", base + "catalog", 200, **sign("catalog", catalog)))["result"] == "accepted"
             legacy = vector("legacy_planned", 1)
             await post(legacy)
-            planned = vector("negotiated_planned", 2)
-            accepted = await post(planned)
-            assert (await status())["Horeveil-States-Digest"] == accepted["digest"]
-            await post(planned, "duplicate")
-            await post(legacy, "state_revision_old", 409)
-            await post(planned | {"phone_name": "Conflit"}, "invalid_state", 400)
+            empty = vector("negotiated_planned", 2)
+            empty["forecast"]["occurrences"] = []
+            await post(empty)
             await hass.async_block_till_done()
             device = projection.device(stream, source).id
 
@@ -134,16 +134,24 @@ async def run(profile, captures):
                                 if route.request.url.startswith(origin + "/") else route.abort())
             page, _ = await _open_panel(context, origin, token=admin)
             page.set_default_timeout(9_000)
+            saved = await edit(page, origin, "absence_v2", "Aucun réveil n’est prévu dans la durée indiquée",
+                               captures=captures, alarm=inactive_name, duration=("hours", 8), condition=True)
+            assert saved["conditions"][0]["type"] == "forecast_absent"
+            assert saved["conditions"][0]["alarm"] == f"{stream}/{inactive}"
+            planned = vector("negotiated_planned", 3)
+            accepted = await post(planned)
+            assert (await status())["Horeveil-States-Digest"] == accepted["digest"]
+            await post(planned, "duplicate")
+            await post(legacy, "state_revision_old", 409)
+            await post(planned | {"phone_name": "Conflit"}, "invalid_state", 400)
             saved = await edit(page, origin, "continuite_v2", "Après l’heure cible prévue du réveil", captures=captures,
                                alarm=name, duration=("minutes", 4))
             assert saved["triggers"][0]["offset"]["minutes"] == 4
-            saved = await edit(page, origin, "absence_v2", "Aucun réveil n’est prévu dans la durée indiquée",
-                               captures=captures, duration=("hours", 8), condition=True)
-            assert saved["conditions"][0]["type"] == "forecast_absent"
+            await wait_for(lambda: entry.entry_id in hass.data[SCHEDULERS], "The saved automation did not attach")
             engine = hass.data[SCHEDULERS][entry.entry_id]
             await wait_for(lambda: bool(engine.target_arms), "The v2 observation was not armed")
 
-            passed = vector("passed", 3)
+            passed = vector("passed", 4)
             due = target + timedelta(minutes=4)
             controlled = SimpleNamespace(utcnow=lambda: target + timedelta(minutes=1))
             states = hass.data["horeveil.local_pairing_test"].events.states
@@ -163,7 +171,7 @@ async def run(profile, captures):
                 await hass.services.async_call("automation", "trigger", {"entity_id": condition, "skip_condition": False},
                                                blocking=True)
                 assert hass.states.is_state("input_boolean.absence_v2", "on")
-                fallback = vector("legacy_planned", 4)
+                fallback = vector("legacy_planned", 5)
                 await post(fallback)
                 assert hass.data["horeveil.state_entries"][entry.entry_id].phones[stream].snapshot.targets is None
             await browser.close()
