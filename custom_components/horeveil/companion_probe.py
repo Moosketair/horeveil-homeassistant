@@ -173,6 +173,8 @@ class CompanionProbe(PairingHttp):
                     probe.process_to_receiver_ms = process_to_receiver
                 if probe.confirmed_ms is not None:
                     return _response({"error": "already_confirmed"}, HTTPStatus.CONFLICT)
+                if route == FETCH and probe.receipt is not None:
+                    return _response({"error": "already_fetched"}, HTTPStatus.CONFLICT)
                 if now >= probe.deadline or _ms(probe.deadline - now) == 0:
                     if probe.expired_stage is None:
                         probe.expired_stage = "fetch" if route == FETCH else "ack"
@@ -180,8 +182,6 @@ class CompanionProbe(PairingHttp):
                         probe.processed = {"fetch_rtt_ms": fetch_rtt, "fetch_to_ping_ms": fetch_to_ping}
                     return _response({"error": "probe_expired"}, HTTPStatus.GONE)
                 if route == FETCH:
-                    if probe.receipt is not None:
-                        return _response({"error": "already_fetched"}, HTTPStatus.CONFLICT)
                     probe.receipt = uuid4()
                     probe.fetch_authorized_ms = _ms(now - probe.created)
                     return {

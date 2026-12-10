@@ -236,6 +236,10 @@ class SignedPairingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(report["result"], "not_confirmed")
         self.assertTrue(report["receiver_reported"])
         self.assertIsNone(report["ping_reported"])
+        duplicate = {"probe_id": report["probe_id"], "installation_id": installation,
+                     "receiver_to_fetch_ms": 12, "process_to_receiver_ms": None}
+        await self.send(FETCH, self.prepare(FETCH, link, duplicate), 409)
+        self.assertEqual(self.probe.report()["result"], "not_confirmed")
         await self.send(ACK, self.prepare(ACK, link, confirm), 410)
         self.assertEqual(self.probe.report()["expired_stage"], "ack")
         self.assertIsNone(self.probe.report()["end_to_end_ms"])
