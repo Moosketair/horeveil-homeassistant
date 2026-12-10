@@ -1,6 +1,15 @@
 {
   "services": {
-    "clear_diagnostic_journal": {"name": "Effacer le journal de diagnostic", "description": "Efface les observations locales de diagnostic de toutes les entrées Horéveil."}
+    "clear_diagnostic_journal": {"name": "Effacer le journal de diagnostic", "description": "Efface les observations locales de diagnostic de toutes les entrées Horéveil."},
+    "companion_probe": {
+      "name": "Tester le transport Companion",
+      "description": "Envoie un ping temporaire au téléphone de recette et attend sa confirmation signée.",
+      "fields": {
+        "pairing_id": {"name": "Association Horéveil", "description": "Identifiant de l’association signée à vérifier."},
+        "notify_service": {"name": "Service Companion", "description": "Action notify.mobile_app du même téléphone."}
+      }
+    },
+    "companion_probe_result": {"name": "Lire le résultat du test Companion", "description": "Affiche le dernier résultat et ses mesures tant qu’ils sont disponibles."}
   },
   "exceptions": {
     "diagnostic_clear_failed": {"message": "Le stockage du journal de diagnostic est indisponible."}

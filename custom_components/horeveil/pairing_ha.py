@@ -99,6 +99,7 @@ class _PairingRuntime:
         self.proxy = proxy
         self.http = PairingHttp(registry, local_source=self.local_source, origin=self.origin)
         self.universal = False
+        self.companion_probe = False
         self.events: RealtimeReceiver | None = None
         self.labels: Store[dict[str, str]] = Store(
             hass, 1, f"{DOMAIN}.pairing_labels", private=True, atomic_writes=True,
@@ -465,6 +466,8 @@ async def _info(hass, connection, msg) -> None:
     if (native := operation.test.native) is not None:
         result["configured_origin"] = native.configured_origin
     if operation.test.universal:
+        if operation.test.companion_probe:
+            result["companion_probe"] = True
         result["phone_metadata"] = metadata
         result["https_origins"] = origins = _https_origins(hass)
         result["suggested_origin"] = origins[0] if origins else None
@@ -680,7 +683,7 @@ async def _direct_access(hass, connection, msg) -> None:
 
 async def async_setup_local_pairing(
     hass: HomeAssistant, fingerprint: object, direct_options: object = None,
-    *, native_options: object = None, universal: bool = False,
+    *, native_options: object = None, universal: bool = False, companion_probe: bool = False,
 ) -> None:
     """Prepare native administration and any explicitly configured access modes."""
     server = hass.http
@@ -737,6 +740,7 @@ async def async_setup_local_pairing(
         from .pairing_signed import DIRECT_BASE, SignedPairingHttp, observe_ingress
 
         test.universal = True
+        test.companion_probe = companion_probe
         test.events = RealtimeReceiver(hass, retire_devices=lambda entry, stream: retire_catalog_devices(hass, entry, stream))
         test.http = SignedPairingHttp(registry, test.phone_metadata, test.events)
 
@@ -775,6 +779,10 @@ async def async_setup_local_pairing(
 
         for operation in ("claim", "enroll", "status", "activate", "cancel", "calendar", "events", "catalog", "states"):
             server.register_view(DirectView(operation))
+        if companion_probe:
+            from .companion_probe import setup_companion_probe
+
+            setup_companion_probe(hass, registry)
     if local_test or test.native is not None:
         for view in (_ClaimView, _StatusView, _ActivateView):
             server.register_view(view(test))

@@ -18,11 +18,14 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from http_message_signatures import HTTPMessageSigner, HTTPSignatureKeyResolver, algorithms
 
 from test_pairing_protocol import b64
-from test_receiver import DiskStore, pairing_module, pairing_signed_module, receiver_module
+from test_receiver import DiskStore, companion_probe_module, pairing_module, pairing_signed_module, receiver_module
 
 ORIGIN = "https://ha.example"
 DIRECT_BASE = pairing_signed_module.DIRECT_BASE
 SignedPairingHttp = pairing_signed_module.SignedPairingHttp
+CompanionProbe = companion_probe_module.CompanionProbe
+FETCH = companion_probe_module.FETCH
+ACK = companion_probe_module.ACK
 
 
 class KeyResolver(HTTPSignatureKeyResolver):
@@ -66,6 +69,8 @@ class SignedPairingTests(unittest.IsolatedAsyncioTestCase):
         await self.registry.async_load()
         self.metadata = pairing_signed_module.PhoneMetadataStore(self.hass)
         self.http = SignedPairingHttp(self.registry, self.metadata)
+        self.probe_clock = 100.0
+        self.probe = CompanionProbe(self.registry, clock=lambda: self.probe_clock)
         self.calendar_store = DiskStore(self.hass, 1, "calendar")
         self.receiver = receiver_module.SnapshotReceiver(self.hass, self.calendar_store, "test", "test")
         await self.receiver.async_restore()
@@ -73,6 +78,8 @@ class SignedPairingTests(unittest.IsolatedAsyncioTestCase):
     async def dispatch(self, request):
         request = request.clone(scheme="https")
         operation = request.match_info["operation"]
+        if operation in (FETCH, ACK):
+            return await self.probe.handle(request, operation)
         if operation == "claim":
             return await self.http.claim(request)
         if operation == "calendar":
@@ -100,9 +107,10 @@ class SignedPairingTests(unittest.IsolatedAsyncioTestCase):
                 "pairing_id": reply["pairing_id"], "server_id": reply["server_id"], "challenge": reply["challenge"],
                 "public_key_spki": b64(public_key)}
 
-    def prepare(self, operation, reply, payload, *, key=None, origin=ORIGIN, now=None):
+    def prepare(self, operation, reply, payload, *, key=None, secret=None, origin=ORIGIN, now=None):
         body = json.dumps(payload, separators=(",", ":")).encode()
-        return body, signed_headers(key or self.key, origin, operation, reply["pairing_id"], reply["server_id"], self.secret, body, now=now)
+        return body, signed_headers(key or self.key, origin, operation, reply["pairing_id"], reply["server_id"],
+                                    secret or self.secret, body, now=now)
 
     async def send(self, operation, prepared, expected):
         payload, _headers = await self.send_response(operation, prepared, expected)
@@ -134,6 +142,126 @@ class SignedPairingTests(unittest.IsolatedAsyncioTestCase):
             "window_end_exclusive": (now + timedelta(days=30)).isoformat(), "timezone": "UTC",
             "expires_at": (now + timedelta(hours=1)).isoformat(), "occurrences": [], "alarms": {},
         }
+
+    async def test_companion_probe_requires_signed_fetch_and_a_valid_receipt(self):
+        installation, link = await self.activate_calendar_phone()
+        primary_key, primary_secret = self.key, self.secret
+        other_key, other_secret = ec.generate_private_key(ec.SECP256R1()), token_bytes(32)
+        try:
+            self.key, self.secret = other_key, other_secret
+            other_installation, other = await self.activate_calendar_phone()
+        finally:
+            self.key, self.secret = primary_key, primary_secret
+        pairing_id = UUID(link["pairing_id"])
+        probe_ids = []
+
+        async def send(payload):
+            data = payload["data"]
+            probe_id = data["intent_extras"].removeprefix("probe_id:")
+            probe_ids.append(probe_id)
+            self.assertEqual(payload["message"], "command_broadcast_intent")
+            self.assertEqual(set(data), {"intent_action", "intent_package_name", "intent_class_name", "intent_extras", "ttl"})
+            fetch = {
+                "probe_id": probe_id, "installation_id": installation,
+                "receiver_to_fetch_ms": 51, "process_to_receiver_ms": 110,
+            }
+            wrong_phone = self.prepare(FETCH, other, {**fetch, "installation_id": other_installation},
+                                       key=other_key, secret=other_secret)
+            await self.send(FETCH, wrong_phone, 404)
+            await self.send(FETCH, self.prepare(FETCH, link, {**fetch, "installation_id": other_installation}), 404)
+            await self.send(FETCH, self.prepare(FETCH, link, {**fetch, "process_to_receiver_ms": True}), 400)
+            original = self.prepare(FETCH, link, fetch)
+            altered = original[0].replace(b'"receiver_to_fetch_ms":51', b'"receiver_to_fetch_ms":52'), original[1]
+            await self.send(FETCH, altered, 401)
+            self.probe_clock += 0.2
+            reply = await self.send(FETCH, original, 200)
+            self.assertEqual(reply["operation"], "ping")
+            self.assertEqual(reply["probe_id"], probe_id)
+            self.assertGreater(reply["remaining_ms"], 0)
+            await self.send(FETCH, original, 401)
+            await self.send(FETCH, self.prepare(FETCH, link, fetch), 409)
+            confirm = {
+                "probe_id": probe_id, "installation_id": installation, "receipt": reply["receipt"],
+                "fetch_rtt_ms": 98, "fetch_to_ping_ms": 100,
+            }
+            await self.send(ACK, self.prepare(ACK, link, {**confirm, "receipt": str(uuid4())}), 404)
+            self.probe_clock += 0.15
+            self.assertEqual(await self.send(ACK, self.prepare(ACK, link, confirm), 200), {"result": "confirmed"})
+            await self.send(ACK, self.prepare(ACK, link, confirm), 409)
+
+        report = await self.probe.start(pairing_id, send)
+        self.assertEqual(report["result"], "confirmed")
+        self.assertEqual(report["handoff"], "accepted")
+        self.assertEqual(report["receiver_to_fetch_ms"], 51)
+        self.assertEqual(report["process_to_receiver_ms"], 110)
+        self.assertEqual(report["ping_reported"]["fetch_rtt_ms"], 98)
+        self.assertAlmostEqual(report["end_to_end_ms"], 350, delta=1)
+        self.assertEqual(await self.probe.start(pairing_id, send), {"result": "refused", "reason": "cooldown"})
+        self.assertEqual(len(probe_ids), 1)
+
+    async def test_companion_probe_timeout_and_authenticated_late_ingress(self):
+        installation, link = await self.activate_calendar_phone()
+        pairing_id = UUID(link["pairing_id"])
+
+        async def send_without_receiver(_payload):
+            self.probe_clock += 10
+            raise TimeoutError
+
+        report = await self.probe.start(pairing_id, send_without_receiver)
+        self.assertEqual(report["result"], "not_confirmed")
+        self.assertFalse(report["receiver_reported"])
+        fetch = {"probe_id": report["probe_id"], "installation_id": installation,
+                 "receiver_to_fetch_ms": 12, "process_to_receiver_ms": None}
+        self.assertEqual(await self.send(FETCH, self.prepare(FETCH, link, fetch), 410), {"error": "probe_expired"})
+        self.assertEqual(self.probe.report()["result"], "expired")
+        self.assertEqual(self.probe.report()["expired_stage"], "fetch")
+        self.assertIsNone(self.probe.report()["fetch_authorized_ms"])
+
+    async def test_companion_probe_lost_confirmation_and_late_retry(self):
+        installation, link = await self.activate_calendar_phone()
+        pairing_id = UUID(link["pairing_id"])
+        confirm = {}
+
+        async def send_and_lose_confirmation(payload):
+            probe_id = payload["data"]["intent_extras"].removeprefix("probe_id:")
+            body = {"probe_id": probe_id, "installation_id": installation}
+            reply = await self.send(FETCH, self.prepare(FETCH, link, {
+                **body, "receiver_to_fetch_ms": 32, "process_to_receiver_ms": None,
+            }), 200)
+            confirm.update(body, receipt=reply["receipt"], fetch_rtt_ms=98, fetch_to_ping_ms=101)
+            self.probe_clock += 10
+            raise TimeoutError
+
+        report = await self.probe.start(pairing_id, send_and_lose_confirmation)
+        self.assertEqual(report["result"], "not_confirmed")
+        self.assertTrue(report["receiver_reported"])
+        self.assertIsNone(report["ping_reported"])
+        await self.send(ACK, self.prepare(ACK, link, confirm), 410)
+        self.assertEqual(self.probe.report()["expired_stage"], "ack")
+        self.assertIsNone(self.probe.report()["end_to_end_ms"])
+
+    async def test_companion_probe_refuses_revoked_and_forgets_requests_on_restart(self):
+        installation, link = await self.activate_calendar_phone()
+        pairing_id = UUID(link["pairing_id"])
+        original_probe = self.probe
+
+        async def send_and_restart(payload):
+            self.probe = CompanionProbe(self.registry, clock=lambda: self.probe_clock)
+            fetch = {"probe_id": payload["data"]["intent_extras"].removeprefix("probe_id:"),
+                     "installation_id": installation, "receiver_to_fetch_ms": 1, "process_to_receiver_ms": None}
+            self.assertEqual(self.probe.report(), {"result": "no_recent_probe"})
+            await self.send(FETCH, self.prepare(FETCH, link, fetch), 404)
+            self.probe = original_probe
+            await self.registry.async_revoke(pairing_id)
+            await self.send(FETCH, self.prepare(FETCH, link, fetch), 401)
+            self.probe_clock += 10
+            raise TimeoutError
+
+        self.assertEqual((await self.probe.start(pairing_id, send_and_restart))["result"], "not_confirmed")
+        self.probe_clock += 5
+        refusal = {"result": "refused", "reason": "inactive_association"}
+        self.assertEqual(await self.probe.start(pairing_id, send_and_restart), refusal)
+        self.assertEqual(await self.probe.start(uuid4(), send_and_restart), refusal)
 
     async def test_calendar_source_signature_duplicate_and_restart(self):
         installation, reply = await self.activate_calendar_phone()

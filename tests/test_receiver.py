@@ -296,6 +296,7 @@ with patch.dict(
     from custom_components.horeveil import pairing_http as pairing_http_module
     from custom_components.horeveil import pairing_ha as pairing_ha_module
     from custom_components.horeveil import pairing_signed as pairing_signed_module
+    from custom_components.horeveil import companion_probe as companion_probe_module
     from custom_components.horeveil import async_setup as setup_domain
     from custom_components.horeveil import receiver as receiver_module
     from custom_components.horeveil.realtime import EVENT_TYPES, MAX_SEQUENCE, parse_event

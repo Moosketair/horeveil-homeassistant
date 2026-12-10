@@ -575,6 +575,13 @@ class HoreveilAssociation extends HTMLElement {
       revoke.setAttribute("aria-label", `Révoquer ${name(id)}`);
       actions.append(rename, revoke);
       item.append(title, details, sync, actions);
+      if (info.companion_probe === true && eligible.has(id)) {
+        const association = document.createElement("p");
+        const identifier = document.createElement("code");
+        identifier.textContent = id;
+        association.append("Association pour le test Companion ", identifier);
+        item.append(association);
+      }
       if (eligible.has(id) && "event_grants" in info) {
         item.append(this.#eventAccess(id, name(id), info.event_entries ?? [], info.event_grants));
       }

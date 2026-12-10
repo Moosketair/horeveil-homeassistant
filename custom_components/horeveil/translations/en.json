@@ -1,6 +1,15 @@
 {
   "services": {
-    "clear_diagnostic_journal": {"name": "Clear diagnostic journal", "description": "Clears the local diagnostic observations for all Horéveil entries."}
+    "clear_diagnostic_journal": {"name": "Clear diagnostic journal", "description": "Clears the local diagnostic observations for all Horéveil entries."},
+    "companion_probe": {
+      "name": "Test Companion transport",
+      "description": "Sends a temporary ping to the test phone and waits for its signed confirmation.",
+      "fields": {
+        "pairing_id": {"name": "Horéveil association", "description": "Identifier of the signed association to test."},
+        "notify_service": {"name": "Companion service", "description": "The notify.mobile_app action for the same phone."}
+      }
+    },
+    "companion_probe_result": {"name": "Read Companion test result", "description": "Shows the latest result and measurements while available."}
   },
   "exceptions": {
     "diagnostic_clear_failed": {"message": "Diagnostic journal storage is unavailable."}

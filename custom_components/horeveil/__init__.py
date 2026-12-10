@@ -37,7 +37,10 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     elif "frontend" in getattr(getattr(hass, "config", None), "components", ()):
         from .pairing_ha import async_setup_local_pairing
 
-        await async_setup_local_pairing(hass, None, universal=True)
+        await async_setup_local_pairing(
+            hass, None, universal=True,
+            companion_probe=isinstance(options, dict) and options.get("companion_probe") is True,
+        )
     return True
 
 

@@ -1,1 +1,12 @@
 clear_diagnostic_journal: {}
+companion_probe:
+  fields:
+    pairing_id:
+      required: true
+      selector:
+        text:
+    notify_service:
+      required: true
+      selector:
+        text:
+companion_probe_result: {}
