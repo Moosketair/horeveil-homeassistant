@@ -4,6 +4,8 @@
 
 La préversion **0.5.3-beta.1** ajoute les automatisations avancées et le contrat signé `horeveil_state` v2. [Notes de la préversion](docs/RELEASE_0.5.3-beta.1.md) · [English release notes](docs/RELEASE_0.5.3-beta.1.en.md)
 
+La préversion expérimentale **0.6.0-alpha.1** sert à qualifier le transport Companion sur activation explicite. Home Assistant Core **2026.10.0** minimum. [Notes FR](docs/RELEASE_0.6.0-alpha.1.md) · [EN](docs/RELEASE_0.6.0-alpha.1.en.md)
+
 La préversion **0.5.4-beta.2** corrige la sélection des réveils dans les automatisations avancées. [Notes 0.5.4-beta.2](docs/RELEASE_0.5.4-beta.2.md) · [Guide des diagnostics](docs/GUIDE_DIAGNOSTICS.md)
 
 Horéveil reçoit les instantanés `calendar_snapshot` v1 de l’application Android par synchronisation directe ou via un relais local comme Node-RED. Chaque entrée expose un calendrier en lecture seule et des capteurs alimentés par son dernier instantané valide.
