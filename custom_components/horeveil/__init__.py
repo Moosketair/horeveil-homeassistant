@@ -1,5 +1,7 @@
 """Receive Horéveil snapshots over a local Home Assistant webhook."""
 
+import logging
+
 import probatio
 
 from homeassistant.components import webhook
@@ -19,6 +21,8 @@ from .state_entities import StateProjection
 
 type HoreveilConfigEntry = ConfigEntry[SnapshotReceiver]
 
+_LOGGER = logging.getLogger(__name__)
+
 PLATFORMS = (Platform.CALENDAR, Platform.EVENT, Platform.SENSOR, Platform.BINARY_SENSOR)
 CONFIG_SCHEMA = probatio.Schema({probatio.Optional(DOMAIN): probatio.Any(None, dict)}, extra=probatio.ALLOW_EXTRA)
 
@@ -27,6 +31,11 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     """Set up optional pairing access separately from the receiver entries."""
     setup_diagnostics(hass)
     options = config.get(DOMAIN)
+    if isinstance(options, dict) and "companion_probe" in options:
+        _LOGGER.warning(
+            "Horéveil: remove the obsolete horeveil.companion_probe key from configuration.yaml. "
+            "The existing integration and signed association remain available"
+        )
     if isinstance(options, dict) and {"local_pairing_test_client_sha256", "direct_pairing", "native_pairing"} & options.keys():
         from .pairing_ha import async_setup_local_pairing
 
