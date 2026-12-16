@@ -36,7 +36,7 @@ def check_history(profile, entity):
             (entity,),
         ).fetchall()
     assert rows, "Recorder did not store the sensor status"
-    private = {"occurrences", "categories", "phone_name", "generated_at", "received_at",
+    private = {"alarms", "occurrences", "categories", "phone_name", "generated_at", "received_at",
                "forecast_end", "forecast_until", "coverage", "horeveil_card_schema"}
     assert all(not private.intersection(json.loads(attrs or "{}")) for (attrs,) in rows)
 

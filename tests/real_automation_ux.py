@@ -70,6 +70,11 @@ def read_automation(profile, key):
     return next(item for item in records if item["id"] == key)
 
 
+def assert_profile_component(profile):
+    module = sys.modules[f"custom_components.{_DOMAIN}"]
+    assert Path(module.__file__).resolve().parent == (profile / RELATIVE_COMPONENT).resolve()
+
+
 async def open_picker(page, origin, key, initial):
     await page.goto(f"{origin}/config/automation/edit/{key}")
     await page.get_by_text(initial, exact=False).first.click()
@@ -130,6 +135,7 @@ async def run(profile, args):
                                 headers={"Authorization": f"Bearer {admin['access_token']}"}, json=payload)
 
         async with core(profile, origin) as hass:
+            assert_profile_component(profile)
             admin = await _token(hass, "Recette UX Horéveil", origin, administrator=True)
             await _confirm_http_trial(client, origin, admin)
             entry = await create_entry(hass)
@@ -200,6 +206,7 @@ async def run(profile, args):
         vacancy = translations["device_automation"]["condition_type"]["forecast_absent"]
 
         async with core(profile, origin) as hass:
+            assert_profile_component(profile)
             for key, stored in historical.items():
                 assert read_automation(profile, key) == stored, key
             assert hass.data["horeveil.catalog_entries"][entry.entry_id].device(stream, category).id == device
@@ -319,6 +326,8 @@ if __name__ == "__main__":
         args.captures.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix="horeveil-automation-ux-") as directory, \
             patch("homeassistant.helpers.service._base_components", return_value=InstalledServiceDomains()):
+        # Keep the disposable profile ahead of any repository root on PYTHONPATH.
+        sys.path.insert(0, directory)
         asyncio.run(run(Path(directory), args))
     stage = "beta.1 picker" if args.baseline_only else "beta.1 upgrade, picker, signed events, duplicate, retained reference"
     print(f"PASS Core {version('homeassistant')} · frontend {version('home-assistant-frontend')} · {args.language} · {stage}")
