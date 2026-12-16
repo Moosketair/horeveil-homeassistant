@@ -22,3 +22,4 @@ async def async_register_cards(hass: HomeAssistant) -> None:
     prefix = f"/horeveil-assets/{version}"
     await hass.http.async_register_static_paths([StaticPathConfig(prefix, str(directory), True)])
     add_extra_js_url(hass, f"{prefix}/horeveil-next-alarm.js")
+    add_extra_js_url(hass, f"{prefix}/horeveil-overviews.js")

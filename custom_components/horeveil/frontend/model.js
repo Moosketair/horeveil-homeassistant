@@ -51,13 +51,22 @@ export function selectSource(hass, config) {
   const options = sources(hass);
   return options.length === 1 ? options[0] : undefined;
 }
-export function forecast(source, config, now) {
-  if (!source) return {status:"unavailable"};
-  if (source.state !== "valid") return {status:["expired","not_shared"].includes(source.state) ? source.state : source.state === "unknown_coverage" ? "unknown" : "unavailable"};
+export function forecastStatus(source, now) {
+  if (!source) return "unavailable";
+  if (source.state !== "valid") {
+    if (source.state === "unknown_coverage") return "unknown";
+    return ["expired","not_shared"].includes(source.state) ? source.state : "unavailable";
+  }
   const a = source.attributes;
   const until = Date.parse(a.forecast_until);
-  if (!Number.isFinite(until) || now < Date.parse(a.generated_at)) return {status:"unavailable"};
-  if (now >= until) return {status:"expired"};
+  if (!Number.isFinite(until) || now < Date.parse(a.generated_at)) return "unavailable";
+  return now >= until ? "expired" : "valid";
+}
+
+export function forecast(source, config, now) {
+  const status = forecastStatus(source,now);
+  if (status !== "valid") return {status};
+  const a = source.attributes;
   let next;
   let nextAt = Infinity;
   for (const o of a.occurrences ?? []) {

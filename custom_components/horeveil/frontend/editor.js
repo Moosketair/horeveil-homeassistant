@@ -1,6 +1,16 @@
 import {distinctOptions, observeSnapshot, snapshotReady, watchConnection, element, fields, selectSource, sources, translate, visible} from "./model.js";
 
-class NextAlarmEditor extends HTMLElement {
+export class NextAlarmEditor extends HTMLElement {
+  static extraFields = [];
+  static displayFields = fields;
+  static defaultDisplay = null;
+  static extended = false;
+  static labels = translate;
+
+  fieldVisible(config, key) {
+    const defaults = this.constructor.defaultDisplay;
+    return defaults ? (config.show?.[key] ?? defaults.includes(key)) : visible(config,key);
+  }
   constructor() {
     super();
     this.attachShadow({mode:"open"});
@@ -26,8 +36,8 @@ class NextAlarmEditor extends HTMLElement {
   disconnectedCallback() { watchConnection(this); }
   changed(value) {
     const next = {...this.config,...value,show:{...this.config.show}};
-    for (const key of fields) {
-      next.show[key] = value["show_"+key] ?? visible(this.config,key);
+    for (const key of this.constructor.displayFields) {
+      next.show[key] = value["show_"+key] ?? this.fieldVisible(this.config,key);
       delete next["show_"+key];
     }
     if (next.entity !== (this.config.entity || "") && (this.config.entity || next.entity !== this.filterSource)) {
@@ -58,9 +68,14 @@ class NextAlarmEditor extends HTMLElement {
     }
     const source = selectSource(h,c.entity || c.category || c.alarms?.length ? c : {entity:this.autoSource});
     this.filterSource = source?.entity_id;
-    const t = key => translate(lang,key);
-    const data = {...c,entity:c.entity || source?.entity_id || "",category:c.category || "",layout:c.layout || "standard",alarms:c.alarms || [],motion:c.motion !== false,relative:c.relative !== false};
-    for (const key of fields) data["show_"+key] = visible(c,key);
+    const definition = this.constructor;
+    const t = key => definition.labels(lang,key);
+    const data = {...c,entity:c.entity || source?.entity_id || "",category:c.category || "",alarms:c.alarms || []};
+    if (!definition.extended) {
+      Object.assign(data,{layout:c.layout || "standard",motion:c.motion !== false,relative:c.relative !== false});
+    }
+    for (const key of definition.displayFields) data["show_"+key] = this.fieldVisible(c,key);
+    for (const field of definition.extraFields) data[field.name] ??= field.default;
     const option = (value,label) => ({value,label:label || value});
     const select = (name,options,multiple=false) => ({name,selector:{select:{options,multiple,mode:"dropdown"}}});
     const sourceOptions = options.map(s => option(s.entity_id,s.attributes.phone_name || s.attributes.friendly_name));
@@ -69,6 +84,13 @@ class NextAlarmEditor extends HTMLElement {
     const cats = (a.categories || []).map(x => option(x.id,x.label));
     if (c.category && !cats.some(x => x.value === c.category)) cats.push(option(c.category,t("unavailable")));
     const alarms = new Map((a.occurrences || []).filter(r => r.alarm_id && (!c.category || r.category_id === c.category)).map(r => [r.alarm_id,r.name || r.alarm_id]));
+    if (definition.extended) {
+      for (const alarm of a.alarms || []) {
+        if (!c.category || alarm.category_id === c.category) {
+          alarms.set(alarm.id, alarm.name || alarms.get(alarm.id) || alarm.id);
+        }
+      }
+    }
     for (const id of c.alarms || []) if (!alarms.has(id)) alarms.set(id,t("unavailable"));
     this.form.hass = h;
     this.form.computeLabel = ({name,title}) => title || t(name.startsWith("show_") ? name.slice(5) : ({entity:"source",title:"title_field"}[name] || name));
@@ -76,13 +98,15 @@ class NextAlarmEditor extends HTMLElement {
       select("entity",[option("",t("auto")),...distinctOptions(sourceOptions)]),
       select("category",[option("",t("all")),...distinctOptions(cats)]),
       select("alarms",distinctOptions(Array.from(alarms,([id,label]) => option(id,label))),true),
-      select("layout",["compact","standard","horizontal"].map(v => option(v,t(v)))),
+      ...(definition.extended
+        ? definition.extraFields.map(field => select(field.name,field.choices.map(value => option(value,t(value)))))
+        : [select("layout",["compact","standard","horizontal"].map(v => option(v,t(v))))]),
       {name:"title",selector:{text:{}}},{name:"icon",selector:{icon:{}}},
-      {name:"",type:"expandable",title:lang?.startsWith("fr") ? "Apparence" : "Appearance",schema:[
+      ...(!definition.extended ? [{name:"",type:"expandable",title:lang?.startsWith("fr") ? "Apparence" : "Appearance",schema:[
         {name:"accent",selector:{text:{suffix:"#RRGGBB"}}},{name:"motion",selector:{boolean:{}}}
-      ]},
+      ]}] : []),
       {name:"",type:"expandable",title:lang?.startsWith("fr") ? "Informations affichées" : "Displayed information",schema:
-        ["relative",...fields.map(k => "show_"+k)].map(name => ({name,selector:{boolean:{}}}))
+        [...(definition.extended ? [] : ["relative"]),...definition.displayFields.map(k => "show_"+k)].map(name => ({name,selector:{boolean:{}}}))
       }
     ];
     const signature = JSON.stringify([lang,schema]);
