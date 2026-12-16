@@ -199,22 +199,31 @@ def _references_available(projection, phone, category, config):
     def in_category(item_category):
         return category is None or item_category == (None if category == NONE else category)
 
+    alarm_categories = None
     if alarm != ALL:
         identity = alarm.split("/")[1]
         rows = phone.forecast_rows("target_at", None, identity)
         if rows:
-            if not any(in_category(row.category_id) for row in rows):
+            alarm_categories = {row.category_id for row in rows if in_category(row.category_id)}
+            if not alarm_categories:
                 return False
         elif (catalog is None or (item := catalog.alarms.get(identity)) is None
               or not in_category(item.category_id) or not forecast_catalog_source(snapshot, item.category_id)):
             return False
+        else:
+            alarm_categories = {item.category_id}
+
     if mode not in (ALL, NONE):
+        # A complete forecast proves absence only for a compatible filter scope.
+        def mode_matches_category(item_category):
+            return in_category(item_category) and (alarm_categories is None or item_category in alarm_categories)
+
         identity = mode.split("/")[1]
-        if any(in_category(row.id) and row.configuration is not None and row.configuration["mode_id"] == identity
+        if any(mode_matches_category(row.id) and row.configuration is not None and row.configuration["mode_id"] == identity
                for row in snapshot.categories.values()):
             return True
         return (catalog is not None and catalog.share_modes and (item := catalog.modes.get(identity)) is not None
-                and in_category(item.category_id) and forecast_catalog_source(snapshot, item.category_id))
+                and mode_matches_category(item.category_id) and forecast_catalog_source(snapshot, item.category_id))
     return True
 
 

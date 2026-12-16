@@ -623,6 +623,43 @@ class SchedulerQualification(unittest.IsolatedAsyncioTestCase):
         await self.refresh()
         self.assertEqual(len(self.actions), 1)
 
+    async def test_absence_requires_alarm_and_named_mode_to_share_a_category(self):
+        self.enable_selector_api()
+        self.scope = (self.stream, None)
+        other_category, other_mode = uid(51), uid(52)
+        self.set_selector_catalog([CatalogItem(self.alarm, "Matin", self.category)])
+        catalog = self.catalog.catalogs[self.stream]
+        catalog.categories[other_category] = CatalogItem(other_category, "Soir")
+        catalog.modes[other_mode] = CatalogItem(other_mode, "Mode du soir", other_category)
+
+        config = {"device_id": "device", "type": "forecast_absent", "window": {"hours": 8},
+                  "alarm": f"{self.stream}/{self.alarm}"}
+        compatible = config | {"mode": f"{self.stream}/{self.mode}"}
+        incompatible = config | {"mode": f"{self.stream}/{other_mode}"}
+        check = lambda rule: device_condition.async_condition_from_config(self.hass, rule)(self.hass)
+        other = StateCategory(other_category, "Soir", {
+            "enabled": True, "mode_filtering": True, "mode_id": other_mode, "mode_label": None,
+        }, None)
+        target = self.now + timedelta(hours=1)
+
+        for rows in ((), (self.row(target),)):
+            self.set_selector_forecast(*rows)
+            snapshot = self.state.phones[self.stream].snapshot
+            for catalog_only in (False, True):
+                with self.subTest(occurrence=bool(rows), mode_catalog_only=catalog_only):
+                    category = replace(other, configuration=other.configuration | {"mode_id": None}) if catalog_only else other
+                    self.state.phones[self.stream] = PhoneProjection(replace(
+                        snapshot,
+                        categories=snapshot.categories | {other_category: category},
+                        targets=replace(snapshot.targets, coverage=snapshot.targets.coverage | {
+                            other_category: snapshot.generated_at,
+                        }),
+                    ), self.now)
+                    self.assertFalse(check(incompatible))
+                    self.assertEqual(check(compatible), not rows)
+                    self.assertEqual(check(config), not rows)
+                    self.assertEqual(check(compatible | {"type": "forecast_present"}), bool(rows))
+
     async def test_03s_handoff_counts_across_reload_projection_and_recalculation(self):
         self.device.config_entry_id = "entry"
         registry = SimpleNamespace(async_get=lambda _: self.device)

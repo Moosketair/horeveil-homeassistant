@@ -23,7 +23,7 @@ Offsets range from zero to 24 hours with one-second precision. For a 04:00 targe
 
 The conditions use alarm target time. **An alarm is scheduled within the search window** succeeds when a valid projection contains a matching alarm. **The forecast confirms no alarm is scheduled within the window** requires current and complete coverage for every requested source and the whole interval. With v2, a valid, complete empty forecast can prove absence. A global check needs coverage from every applicable phone. **Uncategorized** requires explicit sharing. With v1, a negative condition remains limited to an explicitly shared category and the conservative boundary 24 hours after generation.
 
-To check for no alarm in a category, choose its Horéveil category device. On the phone device, combining an alarm and a mode from different categories without choosing a category yields no matching occurrences. The negative condition can then succeed with a complete forecast even if that alarm is scheduled in its own category.
+To check for no alarm in a category, choose its Horéveil category device. On the phone device, a specific alarm and a specific mode must share a category for a forecast to prove absence. When the filters refer to different categories, the condition remains false even if the forecast covers the entire window.
 
 Shared alarms in the catalog can be selectable even if they are disabled or have no scheduled occurrence. A saved reference that is no longer shared or visible in the selected scope can appear as **Unavailable** without showing its former name.
 

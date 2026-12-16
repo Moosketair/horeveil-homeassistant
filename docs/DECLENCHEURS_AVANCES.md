@@ -36,7 +36,7 @@ Avec un Android v1, le différé reste lié à la présence de la ligne dans la 
 
 Une projection absente, périmée ou partielle laisse la condition négative fausse. Un crescendo déjà entamé peut retarder le début de la couverture en heure cible. Avec un Android v1, la preuve d’absence reste limitée à une catégorie explicitement partagée et à la borne prudente de 24 heures après génération.
 
-Pour vérifier l’absence de réveil dans une catégorie, sélectionnez son appareil Horéveil. Sur l’appareil Téléphone, si vous combinez un réveil et un mode de catégories différentes sans préciser la catégorie, aucune occurrence ne correspond au couple. La condition négative peut alors réussir avec une prévision complète, même si le réveil est prévu dans sa propre catégorie.
+Pour vérifier l’absence de réveil dans une catégorie, sélectionnez son appareil Horéveil. Sur l’appareil Téléphone, un réveil et un mode précis doivent relever d’une même catégorie pour que la prévision puisse prouver une absence. Si les filtres visent des catégories différentes, la condition reste fausse, y compris lorsque la prévision couvre toute la période.
 
 Les réveils partagés qui figurent au catalogue restent sélectionnables même désactivés ou sans occurrence dans la fenêtre. Une référence retirée du partage ou hors de la portée visible peut apparaître comme **Indisponible**. Le libellé conserve la valeur enregistrée et n’affiche plus l’ancien nom.
 
