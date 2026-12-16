@@ -1,14 +1,70 @@
 <!doctype html>
-<html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Horéveil · Maquettes 05.A</title>
+<html lang="fr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Horéveil · Maquettes Lovelace</title>
 <style>
-:root{color-scheme:light dark;--paper:light-dark(#fff,#24252b);--ink:light-dark(#272833,#e4e3ec);--quiet:light-dark(#585b69,#b9bbc8);--line:light-dark(#dddde6,#43444e);--accent:light-dark(#565e99,#b2b6ef);font:16px/1.45 Roboto,"Segoe UI",sans-serif;color:var(--ink);background:light-dark(#f3f3f7,#191a1e)}
-body{max-width:920px;margin:48px auto;padding:0 24px}main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}article{background:var(--paper);border:1px solid var(--line);border-radius:18px;padding:24px}h1{font-size:23px;margin:0}header p{margin:4px 0 23px}h2{font-size:17px;margin:0 0 14px;display:flex;align-items:center;gap:10px}p,small,dt{color:var(--quiet)}p{margin:5px 0}strong,time,dd{font-variant-numeric:tabular-nums}strong{font-size:50px;line-height:1.15;letter-spacing:-.05em;color:var(--accent);font-weight:550}ul,dl{list-style:none;padding:0;margin:0}li,dl div{display:flex;align-items:baseline;gap:14px;padding:9px 0;border-top:1px solid var(--line)}li time,dd{margin-left:auto}b{font-weight:550}small{display:block;font-size:13px}h3{margin:12px 0 3px;font-size:13px;color:var(--accent)}dd{font-weight:550;text-align:right}i{width:7px;height:7px;background:var(--accent);border-radius:50%} @media(max-width:650px){main{grid-template-columns:1fr}body{margin:24px auto}}
+  :root {
+    color-scheme: light dark;
+    color: var(--primary-text-color, CanvasText);
+    background: var(--primary-background-color, Canvas);
+    font: 16px/1.45 Roboto, "Segoe UI", sans-serif;
+  }
+  body { max-width: 930px; margin: 40px auto; padding: 0 20px; }
+  h1 { margin: 0; font-size: 1.4rem; }
+  body > header p { margin: 4px 0 24px; }
+  main { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  article {
+    min-width: 0;
+    padding: 20px 24px;
+    background: var(--ha-card-background, var(--card-background-color, Canvas));
+    border: var(--ha-card-border-width, 1px) solid var(--ha-card-border-color, var(--divider-color, ButtonBorder));
+    border-radius: var(--ha-card-border-radius, 12px);
+  }
+  h2 { margin: 0 0 12px; font-size: .9rem; font-weight: 600; }
+  h2, small, body > header p, h3 { color: var(--secondary-text-color, GrayText); }
+  p { margin: 3px 0; }
+  .hero { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 22px; }
+  .hero time { font-size: clamp(2.75rem, 8vw, 4.5rem); line-height: .96; letter-spacing: -.055em; font-weight: 650; }
+  strong, time { font-variant-numeric: tabular-nums; }
+  .hero b, ul b { font-weight: 600; }
+  small { display: block; font-size: .8125rem; }
+  ul { list-style: none; padding: 0; margin: 0; }
+  li { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; }
+  li + li { border-top: 1px solid var(--divider-color, ButtonBorder); }
+  li time { font-size: 1.35rem; font-weight: 650; white-space: nowrap; }
+  h3 { font-size: .8125rem; margin: 8px 0 0; }
+  .metric { font-size: 2.6rem; font-weight: 650; line-height: 1; }
+  @media (max-width: 680px) { main { grid-template-columns: 1fr; } }
 </style>
-<header><h1>Horéveil</h1><p>Étude des quatre cartes · données fictives</p></header>
+<header><h1>Horéveil</h1><p>Maquettes Lovelace · données fictives</p></header>
 <main>
-<article><h2><i></i>Prochain réveil</h2><strong>07:15</strong><p>Demain · Lever en douceur</p><small>Premier son prévu à 07:05</small></article>
-<article><h2>Mes réveils</h2><ul><li><b>Lever en douceur</b><time>07:15</time></li><li><b>Départ atelier</b><time>08:20</time></li></ul><small>Heures des prochaines occurrences connues</small></article>
-<article><h2>Planning Horéveil</h2><h3>Jeudi 17 décembre</h3><ul><li><time style="margin:0">07:15</time> Lever en douceur</li></ul><h3>Vendredi 18 décembre</h3><ul><li><time style="margin:0">08:20</time> Départ atelier</li></ul></article>
-<article><h2>Synthèse Horéveil</h2><dl><div><dt>Téléphone</dt><dd>Chambre</dd></div><div><dt>Prévision reçue</dt><dd>19:42</dd></div><div><dt>Occurrences prévues demain</dt><dd>1</dd></div></dl></article>
-</main></html>
+  <article>
+    <h2>Prochain réveil</h2>
+    <div class="hero">
+      <time datetime="07:15">07:15</time>
+      <div><small>Demain · Dans 9 h</small><p><b>Lever en douceur</b></p><small>Premier son prévu à 07:05</small></div>
+    </div>
+  </article>
+  <article>
+    <h2>Mes réveils</h2>
+    <ul>
+      <li><div><b>Lever en douceur</b><small>Maison · Demain</small></div><time datetime="07:15">07:15</time></li>
+      <li><div><b>Départ atelier</b><small>Travail · Vendredi</small></div><time datetime="08:20">08:20</time></li>
+    </ul>
+  </article>
+  <article>
+    <h2>Planning Horéveil</h2>
+    <h3>Jeudi 17 décembre</h3>
+    <ul><li><b>Lever en douceur</b><time datetime="07:15">07:15</time></li></ul>
+    <h3>Vendredi 18 décembre</h3>
+    <ul><li><b>Départ atelier</b><time datetime="08:20">08:20</time></li></ul>
+  </article>
+  <article>
+    <h2>Synthèse Horéveil</h2>
+    <strong class="metric">1</strong>
+    <p>Occurrence prévue demain</p>
+    <small>Chambre · Prévision reçue à 19:42</small>
+  </article>
+</main>
+</html>

@@ -2,23 +2,85 @@ import {observeSnapshot, watchConnection, dateLabel, remainingLabel, element, fo
 import "./editor.js";
 
 const css = `
-:host{display:block;height:100%;--hv-accent:color-mix(in srgb,#8178b2 72%,var(--primary-text-color))}
-ha-card{height:100%;box-sizing:border-box;padding:clamp(14px,4cqi,24px);color:var(--primary-text-color);container-type:inline-size}
-header,.identity,.details{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-header,.identity,.details,.status,.body>*{min-width:0;max-width:100%;overflow-wrap:anywhere}
-header>span,.identity>*,.details>*{min-width:0;max-width:100%}
-header{font-weight:550;font-size:.92rem}
-ha-icon{color:var(--hv-accent);--mdc-icon-size:20px}
-.body{margin-top:14px;display:grid;gap:6px;min-width:0}
-.time{color:var(--hv-accent);font-size:clamp(2rem,14cqi,3.8rem);line-height:1.04;font-weight:450;letter-spacing:-.055em;font-variant-numeric:tabular-nums}
-.secondary,.details,.status{color:var(--secondary-text-color);font-size:.875rem}
-.name{font-weight:550;overflow-wrap:anywhere}
-.details{gap:4px 14px}.details:empty{display:none}
-.compact .body{margin-top:6px;gap:3px}.compact .time{color:var(--hv-accent);font-size:1.9rem}
-.horizontal .body{grid-template-columns:auto minmax(0,1fr);column-gap:18px;align-items:center}
-.horizontal .clock{grid-row:span 2}.status{margin-top:12px}
-@container(max-width:230px){.horizontal .body{grid-template-columns:1fr}}
-@media(prefers-reduced-motion:no-preference){.motion ha-icon{transition:color .2s ease}}
+:host {
+  display: block;
+  min-width: 0;
+  container-type: inline-size;
+}
+ha-card {
+  box-sizing: border-box;
+  padding: clamp(14px, 5cqi, 24px);
+  color: var(--primary-text-color);
+  --clock-size: clamp(2.5rem, 27cqi, 5.5rem);
+}
+header, .identity, .when, .details, .time {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+}
+header, .body, .context, .status {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+header {
+  align-items: center;
+  gap: 6px;
+  font-size: .875rem;
+  font-weight: 600;
+  color: var(--secondary-text-color);
+}
+header > span { flex: 1; min-width: 0; }
+ha-icon { --mdc-icon-size: 17px; color: var(--hv-accent, currentColor); }
+.body, .context { display: grid; }
+.body { margin-top: 10px; gap: 8px; }
+.context { gap: 4px; }
+.time {
+  color: var(--hv-accent, var(--primary-text-color));
+  font-size: var(--clock-size);
+  line-height: .96;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.055em;
+}
+.digits { white-space: nowrap; }
+.period { font-size: .25em; font-weight: 550; letter-spacing: 0; }
+.name { font-size: 1rem; font-weight: 600; }
+.when, .secondary, .details, .status {
+  color: var(--secondary-text-color);
+  font-size: .875rem;
+}
+.when { font-variant-numeric: tabular-nums; }
+.context:empty, .body:empty { display: none; }
+.compact { padding: clamp(9px, 4cqi, 13px); --clock-size: clamp(2.125rem, 20cqi, 3.3rem); }
+.compact .body { margin-top: 5px; gap: 5px 12px; }
+.compact .context { gap: 2px; }
+.compact .name, .compact .when, .compact .details, .compact .secondary { font-size: .8125rem; }
+.horizontal { --clock-size: clamp(2.5rem, 22cqi, 6rem); }
+.horizontal .body { gap: 8px clamp(16px, 5cqi, 36px); }
+.horizontal .name { font-size: clamp(1rem, 3.5cqi, 1.25rem); }
+.status { margin-top: 8px; }
+@container (min-width: 215px) {
+  .compact .body:has(.time + .context) {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+  }
+}
+@container (min-width: 315px) {
+  .horizontal .body:has(.time + .context) {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+  }
+}
+@container (max-width: 155px) {
+  ha-card, .compact, .horizontal {
+    padding: 8px;
+    --clock-size: clamp(1.375rem, 27cqi, 2.5rem);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .motion ha-icon { transition: color .2s ease; }
+}
 `;
 class NextAlarm extends HTMLElement {
   constructor() {
@@ -84,30 +146,49 @@ class NextAlarm extends HTMLElement {
       const msg = element("div",message); msg.className = "status"; card.append(msg);
     } else {
       const r = result.row, a = source.attributes;
-      const time = stamp => new Intl.DateTimeFormat(locale,{hour:"2-digit",minute:"2-digit",timeZone:zone}).format(Date.parse(stamp));
-      const body = element("div"), clock = element("div"), identity = element("div"), details = element("div");
-      body.className = "body"; clock.className = "clock"; identity.className = "identity"; details.className = "details";
+      const time = new Intl.DateTimeFormat(locale,{hour:"2-digit",minute:"2-digit",timeZone:zone});
+      const body = element("div"), context = element("div"), when = element("div");
+      const identity = element("div"), details = element("div");
+      body.className = "body"; context.className = "context"; when.className = "when";
+      identity.className = "identity"; details.className = "details";
       const field = (parent,key,value,cls) => {
         if (!visible(c,key) || value == null || value === "") return;
         const node = element("div",value); node.title = t(key); node.className = cls || "";
         parent.append(node);
       };
-      field(clock,"target",time(r.target_at),"time");
-      field(clock,"date",dateLabel(Date.parse(r.target_at),now,locale,zone,c.relative !== false),"secondary");
+      if (visible(c,"target")) {
+        const clock = element("time");
+        clock.className = "time";
+        clock.dateTime = r.target_at;
+        const parts = time.formatToParts(Date.parse(r.target_at));
+        const digits = element("span", parts.filter(part => part.type !== "dayPeriod").map(part => part.value).join("").trim());
+        digits.className = "digits";
+        const period = parts.find(part => part.type === "dayPeriod");
+        const marker = period && element("span", period.value);
+        if (marker) marker.className = "period";
+        if (parts[0]?.type === "dayPeriod") clock.append(marker, digits);
+        else if (marker) clock.append(digits, marker);
+        else clock.append(digits);
+        body.append(clock);
+      }
+      field(when,"date",dateLabel(Date.parse(r.target_at),now,locale,zone,c.relative !== false));
       field(identity,"name",r.name,"name");
       const category = a.categories?.find(v => v.id === r.category_id);
       field(identity,"category",category?.label,"secondary");
       field(details,"mode",category?.mode_name);
       const minutes = Math.ceil((Date.parse(r.target_at)-now)/60000);
-      field(details,"remaining",remainingLabel(minutes,locale));
+      field(when,"remaining",remainingLabel(minutes,locale));
       if (r.sound_start) {
         field(details,"sound_type",t(Date.parse(r.sound_start)<Date.parse(r.target_at) ? "progressive" : "normal"));
-        field(details,"first_sound",t("first_sound")+" · "+time(r.sound_start));
+        field(details,"first_sound",t("first_sound")+" · "+time.format(Date.parse(r.sound_start)));
       }
       field(details,"phone",a.phone_name);
-      if (a.received_at) field(details,"sync",t("sync")+" · "+dateLabel(Date.parse(a.received_at),now,locale,zone,true)+" "+time(a.received_at));
-      if (clock.childElementCount) body.append(clock);
-      body.append(identity,details); card.append(body);
+      if (a.received_at) field(details,"sync",t("sync")+" · "+dateLabel(Date.parse(a.received_at),now,locale,zone,true)+" "+time.format(Date.parse(a.received_at)));
+      for (const group of [when, identity, details]) {
+        if (group.childElementCount) context.append(group);
+      }
+      if (context.childElementCount) body.append(context);
+      if (body.childElementCount) card.append(body);
     }
     this.shadowRoot.replaceChildren(style,card);
     if (!document.hidden && source?.state === "valid") {

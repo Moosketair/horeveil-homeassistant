@@ -83,11 +83,16 @@ test("connection listeners are attached once and removed on detach",() => {
   component.isConnected=false; watchConnection(component);
   assert.equal(callbacks.size,0);
 });
-test("editor pins its discovered source on first filter and conceals prior labels on disconnect",async () => {
+test("editor initializes its form, pins its first filter and conceals old labels",async () => {
   const elements = new Map();
   globalThis.customElements = {get:key=>elements.get(key),define:(key,type)=>elements.set(key,type)};
   globalThis.HTMLElement = class extends EventTarget {
-    attachShadow() { this.shadowRoot = {append(){}}; }
+    attachShadow() {
+      this.shadowRoot = {append(form) {
+        assert.deepEqual(form.schema, []);
+        assert.deepEqual(form.data, {});
+      }};
+    }
   };
   globalThis.document = {createElement:()=>new EventTarget()};
   try {

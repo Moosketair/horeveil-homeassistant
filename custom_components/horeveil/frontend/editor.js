@@ -5,6 +5,9 @@ class NextAlarmEditor extends HTMLElement {
     super();
     this.attachShadow({mode:"open"});
     this.form = element("ha-form");
+    // The form can render before Lovelace supplies both config and hass.
+    this.form.schema = [];
+    this.form.data = {};
     this.form.addEventListener("value-changed",event => this.changed(event.detail.value));
     this.shadowRoot.append(this.form);
   }
