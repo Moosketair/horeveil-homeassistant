@@ -12,6 +12,7 @@ from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.util import dt as dt_util
 
 from .calendar_event import DISPLAY_DURATION
+from .card_forecast import CardForecast
 from .const import CATALOG_ENTRIES, DOMAIN, STATE_ENTRIES
 from .diagnostic_journal import observe
 from .schedule_runtime import schedule_changed, schedule_forget_targets
@@ -39,6 +40,7 @@ class PhoneProjection:
     def __init__(self, snapshot, received):
         self.snapshot = snapshot
         self.received = received
+        self.card_forecast = CardForecast(snapshot, received)
         self.by_target = tuple(sorted(snapshot.occurrences, key=lambda row: (row.target_at, row.occurrence_id)))
         self.by_id = {row.occurrence_id: row for row in snapshot.occurrences}
         self._forecast_indexes = {}
@@ -348,6 +350,17 @@ class StateProjection:
                     add(entities)
 
     def read(self, stream, category, key):
+        if key == "card_forecast":
+            phone = self.phones.get(stream)
+            attributes = {"horeveil_card_schema": 1}
+            if phone is None:
+                if stream in self.withdrawals:
+                    return _known("not_shared", attributes)
+                return False, None, attributes
+            validity = phone.forecast_validity
+            if validity == "valid":
+                attributes = phone.card_forecast.attributes
+            return _known(validity, attributes)
         if (phone := self.phones.get(stream)) is None:
             return UNKNOWN
         if key == "state_phone_name":

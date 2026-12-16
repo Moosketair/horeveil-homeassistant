@@ -30,6 +30,10 @@ CONFIG_SCHEMA = probatio.Schema({probatio.Optional(DOMAIN): probatio.Any(None, d
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     """Set up optional pairing access separately from the receiver entries."""
     setup_diagnostics(hass)
+    if "frontend" in getattr(getattr(hass, "config", None), "components", ()):
+        from .lovelace import async_register_cards
+
+        await async_register_cards(hass)
     options = config.get(DOMAIN)
     if isinstance(options, dict) and "companion_probe" in options:
         _LOGGER.warning(

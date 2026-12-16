@@ -1,0 +1,90 @@
+import {distinctOptions, observeSnapshot, snapshotReady, watchConnection, element, fields, selectSource, sources, translate, visible} from "./model.js";
+
+class NextAlarmEditor extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({mode:"open"});
+    this.form = element("ha-form");
+    this.form.addEventListener("value-changed",event => this.changed(event.detail.value));
+    this.shadowRoot.append(this.form);
+  }
+  setConfig(config) { this.config = {...config}; this.update(); }
+  set hass(value) {
+    const prev = this._hass;
+    observeSnapshot(value);
+    this._hass = value;
+    watchConnection(this);
+    const ready = snapshotReady(value);
+    const availabilityChanged = ready !== this.lastReady;
+    this.lastReady = ready;
+    if (availabilityChanged || prev?.states !== value.states || prev?.language !== value.language || prev?.locale !== value.locale) this.update();
+  }
+  connectedCallback() { watchConnection(this); this.update(); }
+  disconnectedCallback() { watchConnection(this); }
+  changed(value) {
+    const next = {...this.config,...value,show:{...this.config.show}};
+    for (const key of fields) {
+      next.show[key] = value["show_"+key] ?? visible(this.config,key);
+      delete next["show_"+key];
+    }
+    if (next.entity !== (this.config.entity || "") && (this.config.entity || next.entity !== this.filterSource)) {
+      delete next.category;
+      delete next.alarms;
+    }
+    if (!next.entity && (next.category || next.alarms?.length)) {
+      if (this.filterSource && selectSource(this._hass,{})?.entity_id === this.filterSource) {
+        next.entity = this.filterSource;
+      } else {
+        delete next.category;
+        delete next.alarms;
+      }
+    }
+    for (const key of ["entity","category","title","icon","accent"]) if (!next[key]) delete next[key];
+    if (this.config.entity && !next.entity) this.autoSource = undefined;
+    this.config = next;
+    this.update();
+    this.dispatchEvent(new CustomEvent("config-changed",{detail:{config:next},bubbles:true,composed:true}));
+  }
+  update() {
+    if (!this.config || !this._hass) return;
+    const h = this._hass, c = this.config;
+    const lang = h.locale?.language || h.language;
+    const options = sources(h);
+    if (!c.entity && !c.category && !c.alarms?.length && !this.autoSource && options.length === 1) {
+      this.autoSource = options[0].entity_id;
+    }
+    const source = selectSource(h,c.entity || c.category || c.alarms?.length ? c : {entity:this.autoSource});
+    this.filterSource = source?.entity_id;
+    const t = key => translate(lang,key);
+    const data = {...c,entity:c.entity || source?.entity_id || "",category:c.category || "",layout:c.layout || "standard",alarms:c.alarms || [],motion:c.motion !== false,relative:c.relative !== false};
+    for (const key of fields) data["show_"+key] = visible(c,key);
+    const option = (value,label) => ({value,label:label || value});
+    const select = (name,options,multiple=false) => ({name,selector:{select:{options,multiple,mode:"dropdown"}}});
+    const sourceOptions = options.map(s => option(s.entity_id,s.attributes.phone_name || s.attributes.friendly_name));
+    if (c.entity && !sourceOptions.some(o => o.value === c.entity)) sourceOptions.push(option(c.entity));
+    const a = source?.state === "valid" ? source.attributes : {};
+    const cats = (a.categories || []).map(x => option(x.id,x.label));
+    if (c.category && !cats.some(x => x.value === c.category)) cats.push(option(c.category,t("unavailable")));
+    const alarms = new Map((a.occurrences || []).filter(r => r.alarm_id && (!c.category || r.category_id === c.category)).map(r => [r.alarm_id,r.name || r.alarm_id]));
+    for (const id of c.alarms || []) if (!alarms.has(id)) alarms.set(id,t("unavailable"));
+    this.form.hass = h;
+    this.form.computeLabel = ({name,title}) => title || t(name.startsWith("show_") ? name.slice(5) : ({entity:"source",title:"title_field"}[name] || name));
+    const schema = [
+      select("entity",[option("",t("auto")),...distinctOptions(sourceOptions)]),
+      select("category",[option("",t("all")),...distinctOptions(cats)]),
+      select("alarms",distinctOptions(Array.from(alarms,([id,label]) => option(id,label))),true),
+      select("layout",["compact","standard","horizontal"].map(v => option(v,t(v)))),
+      {name:"title",selector:{text:{}}},{name:"icon",selector:{icon:{}}},
+      {name:"",type:"expandable",title:lang?.startsWith("fr") ? "Apparence" : "Appearance",schema:[
+        {name:"accent",selector:{text:{suffix:"#RRGGBB"}}},{name:"motion",selector:{boolean:{}}}
+      ]},
+      {name:"",type:"expandable",title:lang?.startsWith("fr") ? "Informations affichées" : "Displayed information",schema:
+        ["relative",...fields.map(k => "show_"+k)].map(name => ({name,selector:{boolean:{}}}))
+      }
+    ];
+    const signature = JSON.stringify([lang,schema]);
+    if (signature !== this.signature) { this.form.schema = schema; this.signature = signature; }
+    this.form.data = data;
+  }
+}
+if (!customElements.get("horeveil-next-alarm-editor")) customElements.define("horeveil-next-alarm-editor",NextAlarmEditor);

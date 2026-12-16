@@ -12,7 +12,7 @@ import ssl
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from uuid import UUID, uuid4
 
 from aiohttp import ClientConnectionError, ClientSession, TCPConnector, web
@@ -108,6 +108,7 @@ class NativePairingTests(unittest.IsolatedAsyncioTestCase):
         ))
         self.enterContext(patch.dict(
             "sys.modules", {"custom_components.horeveil.pairing_ha": pairing_ha_module,
+                            "custom_components.horeveil.lovelace": SimpleNamespace(async_register_cards=AsyncMock()),
                             "custom_components.horeveil.pairing_signed": pairing_signed_module,
                             "custom_components.horeveil.catalog_devices": catalog_devices_module},
         ))

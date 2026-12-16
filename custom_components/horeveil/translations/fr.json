@@ -49,6 +49,7 @@
     "sensor": {
       "calendar_forecast_until": {"name": "Fin de validité du calendrier global"},
       "advanced_pending": {"name": "Déclenchements avancés en attente"},
+      "card_forecast": {"name": "Prévisions pour les cartes Horéveil"},
       "state_forecast_validity": {"name": "Validité des prévisions du téléphone", "state": {"valid": "Valides", "expired": "Périmées", "not_shared": "Partage désactivé", "unknown_coverage": "Couverture inconnue", "not_yet_valid": "Début de validité à venir"}},
       "state_forecast_until": {"name": "Fin de validité des prévisions du téléphone"},
       "state_phone_name": {"name": "Nom du téléphone"},

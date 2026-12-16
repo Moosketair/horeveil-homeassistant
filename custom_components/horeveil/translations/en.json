@@ -49,6 +49,7 @@
     "sensor": {
       "calendar_forecast_until": {"name": "Global calendar valid until"},
       "advanced_pending": {"name": "Pending advanced triggers"},
+      "card_forecast": {"name": "Forecast for Horéveil cards"},
       "state_forecast_validity": {"name": "Phone forecast validity", "state": {"valid": "Valid", "expired": "Expired", "not_shared": "Sharing disabled", "unknown_coverage": "Unknown coverage", "not_yet_valid": "Validity has not started"}},
       "state_forecast_until": {"name": "Phone forecast valid until"},
       "state_phone_name": {"name": "Phone name"},

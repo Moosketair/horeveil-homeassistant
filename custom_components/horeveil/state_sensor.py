@@ -25,7 +25,7 @@ class StateSensor(StateEntity, SensorEntity):
             self._attr_entity_category = EntityCategory.DIAGNOSTIC
         if key in _TIMESTAMPS:
             self._attr_device_class = SensorDeviceClass.TIMESTAMP
-        elif key == "state_forecast_validity":
+        elif key in {"state_forecast_validity", "card_forecast"}:
             self._attr_device_class = SensorDeviceClass.ENUM
             self._attr_options = FORECAST_VALIDITY
         elif key == "state_nap_phase":
@@ -39,12 +39,20 @@ class StateSensor(StateEntity, SensorEntity):
         return self._projection.read(self._stream, self._category, self._key)[1]
 
 
+class CardForecastSensor(StateSensor):
+    _unrecorded_attributes = frozenset({"horeveil_card_schema", "phone_name", "generated_at", "received_at",
+                                        "forecast_until", "forecast_end", "categories", "coverage", "occurrences"})
+
+
 def _sensors(projection, stream, category, device, scope):
     mapping = _PHONE if category is None else _CATEGORY
     keys = [key for group, members in mapping.items() if group in scope for key in members]
     if category is None:
         keys.extend(("state_phone_name", *_DIAGNOSTICS))
-    return [StateSensor(projection, stream, category, device, key) for key in keys]
+    sensors = [StateSensor(projection, stream, category, device, key) for key in keys]
+    if category is None:
+        sensors.append(CardForecastSensor(projection, stream, None, device, "card_forecast"))
+    return sensors
 
 
 def register_sensors(hass, entry_id, add):
