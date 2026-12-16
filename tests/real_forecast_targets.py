@@ -19,7 +19,7 @@ from aiohttp import ClientSession, TCPConnector, ThreadedResolver
 from playwright.async_api import async_playwright
 
 from qualify_forecast_targets import VECTORS
-from real_advanced_automation import edit, wait_for
+from real_advanced_automation import ABSENCE_LABEL, edit, wait_for
 from real_pairing_native import check_request
 from real_pairing_smoke import _certificate_files, _confirm_http_trial, _DOMAIN, _free_port, _open_panel, _pair, _ROOT, _token
 from real_realtime import core, write_config
@@ -134,7 +134,7 @@ async def run(profile, captures):
                                 if route.request.url.startswith(origin + "/") else route.abort())
             page, _ = await _open_panel(context, origin, token=admin)
             page.set_default_timeout(9_000)
-            saved = await edit(page, origin, "absence_v2", "Aucun réveil n’est prévu dans la durée indiquée",
+            saved = await edit(page, origin, "absence_v2", ABSENCE_LABEL,
                                captures=captures, alarm=inactive_name, duration=("hours", 8), condition=True)
             assert saved["conditions"][0]["type"] == "forecast_absent"
             assert saved["conditions"][0]["alarm"] == f"{stream}/{inactive}"

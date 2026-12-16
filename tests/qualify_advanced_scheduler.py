@@ -537,6 +537,53 @@ class SchedulerQualification(unittest.IsolatedAsyncioTestCase):
         self.catalog.catalogs[self.stream] = replace(catalog, installation_id=uid(49))
         self.assertNotIn(value, await self.selector_options("forecast_present"))
 
+    async def test_category_filters_keep_saved_incompatible_and_withdrawn_references(self):
+        self.enable_selector_api()
+        self.scope = (self.stream, None)
+        other_category, other_alarm = uid(51), uid(52)
+        uncategorized_alarm = uid(53)
+        self.set_selector_catalog([
+            CatalogItem(self.alarm, "Matin", self.category),
+            CatalogItem(other_alarm, "Soir", other_category),
+            CatalogItem(uncategorized_alarm, "Ponctuel"),
+        ])
+        self.set_selector_forecast()
+        phone = self.state.phones[self.stream]
+        snapshot = phone.snapshot
+        self.state.phones[self.stream] = PhoneProjection(replace(
+            snapshot,
+            categories=snapshot.categories | {other_category: StateCategory(other_category, "Soir", None, None)},
+            targets=replace(snapshot.targets, coverage=snapshot.targets.coverage | {
+                other_category: snapshot.generated_at,
+            }),
+        ), self.now)
+        selected = f"{self.stream}/{self.category}"
+        morning, evening, independent = (
+            f"{self.stream}/{item}" for item in (self.alarm, other_alarm, uncategorized_alarm)
+        )
+        for kind in ("alarm_started", "after_ringing", "forecast_absent"):
+            choices = await self.selector_options(kind)
+            self.assertIn(" · ", choices[morning])
+            self.assertIn(" · Sans catégorie", choices[independent])
+            self.assertEqual((await self.selector_options(kind, category=selected)).keys(), {advanced.ALL, morning})
+            saved = await self.selector_options(kind, category=selected, alarm=evening)
+            self.assertEqual(saved[evening], "Hors de la catégorie choisie")
+        for kind in ("after_ringing", "forecast_absent"):
+            self.assertEqual((await self.selector_options(kind, category=advanced.NONE)).keys(),
+                             {advanced.ALL, independent})
+        mode = f"{self.stream}/{uid(20)}"
+        self.assertIn(" · Catégorie de recette", (await self.selector_options("after_ringing", "mode"))[mode])
+        self.assertEqual((await device_trigger.async_get_triggers(self.hass, "device"))[0]["type"], "after_ringing")
+        catalog = self.catalog.catalogs[self.stream]
+        catalog.alarms[self.alarm] = replace(catalog.alarms[self.alarm], label="Hors de la catégorie choisie")
+        choices = await self.selector_options("after_ringing", category=selected, alarm=evening)
+        self.assertEqual(choices[evening], "Hors de la catégorie choisie")
+        self.assertNotEqual(choices[morning], choices[evening])
+        self.set_selector_catalog([CatalogItem(self.alarm, "Matin", self.category)], generation=2)
+        for kind in ("alarm_started", "after_ringing", "forecast_absent"):
+            saved = await self.selector_options(kind, category=selected, alarm=evening)
+            self.assertEqual(saved[evening], "Indisponible")
+
     async def test_03s_saved_alarm_and_conditions_follow_real_forecast(self):
         self.enable_selector_api()
         value = f"{self.stream}/{self.alarm}"

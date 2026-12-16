@@ -71,7 +71,7 @@ def filters_schema(*, forecast):
     }
 
 
-def filter_field(projection, config, field, choices, *, allow_none):
+def filter_field(projection, config, field, choices, *, allow_none, excluded=None):
     options = [{"value": ALL, "label": projection.localized("Tous", "Any")}]
     if allow_none:
         label = ("Sans catégorie", "Uncategorized") if field == "category" else ("Aucun", "None")
@@ -80,7 +80,7 @@ def filter_field(projection, config, field, choices, *, allow_none):
     value = config.get(field)
     if value is not None and value not in {option["value"] for option in options}:
         choice(value, allow_none=allow_none)
-        options.append({"value": value, "label": projection.localized("Indisponible", "Unavailable")})
+        options.append({"value": value, "label": excluded or projection.localized("Indisponible", "Unavailable")})
     return SelectSelector({"mode": "dropdown", "options": options})
 
 

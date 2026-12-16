@@ -92,44 +92,46 @@
   },
   "device_automation": {
     "trigger_type": {
-      "alarm_started": "Début de sonnerie normale",
-      "alarm_progressive_started": "Début du réveil progressif",
-      "alarm_dismissed": "Arrêt volontaire",
-      "alarm_snoozed": "Report",
-      "alarm_reminder": "Rappel avant réveil",
-      "alarm_skipped": "Saut volontaire",
-      "nap_started": "Début de sieste",
-      "nap_finished": "Fin du temps de sieste",
-      "nap_cancelled": "Annulation de sieste",
-      "mode_changed": "Changement de mode",
+      "after_ringing": "Quand un réveil commence à sonner",
+      "alarm_started": "Quand un réveil normal commence à sonner",
+      "alarm_progressive_started": "Quand un réveil progressif commence à sonner",
+      "alarm_dismissed": "Quand vous arrêtez la sonnerie du réveil",
+      "alarm_snoozed": "Quand vous reportez la sonnerie (snooze)",
+      "alarm_reminder": "Quand le rappel avant réveil est émis",
+      "alarm_skipped": "Quand vous sautez un réveil",
+      "nap_started": "Quand le compte à rebours de sieste commence",
+      "nap_finished": "Quand le compte à rebours de sieste se termine",
+      "nap_cancelled": "Quand vous annulez une sieste",
+      "mode_changed": "Quand le mode d’une catégorie change",
       "before_target": "Avant l’heure cible prévue du réveil",
-      "before_first_sound": "Avant le premier son prévu",
+      "before_first_sound": "Avant le premier son prévu du réveil",
       "at_target": "À l’heure cible prévue du réveil",
       "after_target": "Après l’heure cible prévue du réveil",
-      "after_ringing": "Après le début réel de la sonnerie",
-      "after_dismissal": "Après l’arrêt volontaire du réveil",
-      "after_snooze": "Après un report confirmé",
-      "after_nap": "Après la fin du compte à rebours de sieste"
+      "after_dismissal": "Après l’arrêt volontaire du réveil, avec décalage facultatif",
+      "after_snooze": "Après le report de la sonnerie, avec décalage facultatif",
+      "after_nap": "Après la fin du compte à rebours de sieste, avec décalage facultatif"
     },
     "condition_type": {
-      "forecast_present": "Un réveil est prévu dans la durée indiquée",
-      "forecast_absent": "Aucun réveil n’est prévu dans la durée indiquée"
+      "forecast_present": "Un réveil est prévu dans la période recherchée",
+      "forecast_absent": "La prévision confirme qu’aucun réveil n’est prévu dans la période"
     },
     "extra_fields": {
       "category": "Catégorie",
       "alarm": "Réveil",
       "mode": "Mode actif",
       "new_mode": "Nouveau mode",
-      "offset": "Décalage",
-      "catch_up": "Tolérance de rattrapage",
-      "window": "Durée de recherche depuis maintenant"
+      "offset": "Décalage par rapport au repère choisi",
+      "catch_up": "Rattrapage d’une échéance connue (facultatif)",
+      "window": "Période à vérifier à partir de maintenant"
     },
     "extra_fields_descriptions": {
-      "category": "Pour limiter les choix de réveils et de modes, sélectionnez la catégorie comme appareil. Ici, les menus sont indépendants et des filtres incompatibles ne déclenchent jamais la règle.",
-      "mode": "Mode actif indiqué par la source du déclencheur ou de la condition.",
-      "offset": "De 0 à 24 heures, à la seconde près.",
-      "catch_up": "De 0 à 24 heures. Laissez vide ou à zéro pour ignorer les échéances manquées.",
-      "window": "La recherche utilise l’heure cible. Pour vérifier une absence, sélectionnez une catégorie partagée dont la fenêtre est couverte."
+      "category": "Pour limiter tous les menus à une catégorie, sélectionnez son appareil Horéveil. Si vous combinez des filtres, choisissez le même téléphone et la même catégorie.",
+      "alarm": "Un réveil partagé peut être sélectionnable même s’il est désactivé ou sans occurrence prévue. « Indisponible » signale une référence enregistrée que la source n’expose plus.",
+      "mode": "Mode actif de la catégorie au moment du fait ou dans la prévision. Choisissez un mode de la catégorie du réveil.",
+      "new_mode": "Mode sélectionné après le changement. Choisissez un mode de la catégorie filtrée.",
+      "offset": "De 0 à 24 heures. Laissez à zéro pour utiliser directement l’horaire prévu ou réagir dès la réception de l’événement.",
+      "catch_up": "De 0 à 24 heures pour reprendre une échéance déjà connue. Vide ou à zéro, le rattrapage est désactivé. Cette option ne prolonge pas le délai de réception d’un événement du téléphone.",
+      "window": "La recherche utilise l’heure cible prévue. La condition d’absence exige une prévision à jour couvrant toute la période et les références sélectionnées."
     }
   }
 }

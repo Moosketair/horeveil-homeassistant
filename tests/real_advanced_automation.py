@@ -31,6 +31,9 @@ from realtime_fixture import synthetic_event
 
 BASELINE = "49633bd44beedafb9bd72e14d4544c653829b03b"
 SWITCHES = ("chauffage", "eclairage", "arret", "condition", "historique")
+DISMISSAL_LABEL = "Quand vous arrêtez la sonnerie du réveil"
+PRESENT_LABEL = "Un réveil est prévu dans la période recherchée"
+ABSENCE_LABEL = "La prévision confirme qu’aucun réveil n’est prévu dans la période"
 
 
 async def select(picker, text):
@@ -40,7 +43,7 @@ async def select(picker, text):
 
 async def edit(page, origin, key, label, *, captures, alarm=None, duration=None, condition=False):
     await page.goto(f"{origin}/config/automation/edit/{key}")
-    initial = "Un réveil est prévu dans la durée indiquée" if condition else "Arrêt volontaire"
+    initial = PRESENT_LABEL if condition else DISMISSAL_LABEL
     await page.get_by_text(initial, exact=False).first.click()
     locator = page.locator("ha-automation-condition-device" if condition else "ha-automation-trigger-device")
     pick = locator.locator("ha-device-condition-picker" if condition else "ha-device-trigger-picker")
@@ -184,8 +187,8 @@ async def run(profile, captures):
             page.set_default_timeout(9_000)
             for key, alias, label, amount, unit in (
                 ("chauffage", "Chauffer avant le réveil", "Avant l’heure cible prévue du réveil", 30, "minutes"),
-                ("eclairage", "Éclairer avant le premier son", "Avant le premier son prévu", 10, "minutes"),
-                ("arret", "Après l’arrêt", "Après l’arrêt volontaire du réveil", 4, "seconds"),
+                ("eclairage", "Éclairer avant le premier son", "Avant le premier son prévu du réveil", 10, "minutes"),
+                ("arret", "Après l’arrêt", "Après l’arrêt volontaire du réveil, avec décalage facultatif", 4, "seconds"),
             ):
                 await configure(key, alias, {"trigger": "device", "device_id": room_id, "domain": _DOMAIN,
                                              "type": "alarm_dismissed"})
@@ -198,12 +201,12 @@ async def run(profile, captures):
                 "condition": "device", "domain": _DOMAIN, "device_id": quiet_id,
                 "type": "forecast_present", "window": {"hours": 8},
             })
-            saved = await edit(page, origin, "condition", "Aucun réveil n’est prévu dans la durée indiquée",
+            saved = await edit(page, origin, "condition", ABSENCE_LABEL,
                                captures=captures, duration=("hours", 8), condition=True)
             absence = CONDITION_SCHEMA(saved["conditions"][0])
             assert absence["type"] == "forecast_absent" and absence["window"]["hours"] == 8
             await page.goto(origin + "/config/automation/edit/historique")
-            await expect(page.get_by_text("Arrêt volontaire", exact=False).first).to_be_visible(timeout=15_000)
+            await expect(page.get_by_text(DISMISSAL_LABEL, exact=False).first).to_be_visible(timeout=15_000)
             if captures:
                 await page.screenshot(path=captures / "historique.png", animations="disabled")
             stored = yaml.safe_load((profile / "automations.yaml").read_text(encoding="utf-8"))

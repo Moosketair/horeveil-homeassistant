@@ -92,44 +92,46 @@
   },
   "device_automation": {
     "trigger_type": {
-      "alarm_started": "Alarm started",
-      "alarm_progressive_started": "Progressive alarm started",
-      "alarm_dismissed": "Alarm dismissed",
-      "alarm_snoozed": "Alarm snoozed",
-      "alarm_reminder": "Alarm reminder",
-      "alarm_skipped": "Alarm skipped",
-      "nap_started": "Nap started",
-      "nap_finished": "Nap finished",
-      "nap_cancelled": "Nap cancelled",
-      "mode_changed": "Mode changed",
+      "after_ringing": "When an alarm starts ringing",
+      "alarm_started": "When an alarm starts ringing (normal only)",
+      "alarm_progressive_started": "When an alarm starts ringing (progressive only)",
+      "alarm_dismissed": "When you dismiss a ringing alarm",
+      "alarm_snoozed": "When you snooze a ringing alarm",
+      "alarm_reminder": "When the pre-alarm reminder is sent",
+      "alarm_skipped": "When you skip an alarm",
+      "nap_started": "When the nap countdown starts",
+      "nap_finished": "When the nap countdown ends",
+      "nap_cancelled": "When you cancel a nap",
+      "mode_changed": "When a category's mode changes",
       "before_target": "Before the scheduled alarm target time",
-      "before_first_sound": "Before the scheduled first sound",
+      "before_first_sound": "Before the alarm's scheduled first sound",
       "at_target": "At the scheduled alarm target time",
       "after_target": "After the scheduled alarm target time",
-      "after_ringing": "After ringing actually starts",
-      "after_dismissal": "After an alarm is deliberately dismissed",
-      "after_snooze": "After a confirmed snooze",
-      "after_nap": "After the nap countdown ends"
+      "after_dismissal": "After you dismiss a ringing alarm, with an optional delay",
+      "after_snooze": "After you snooze a ringing alarm, with an optional delay",
+      "after_nap": "After the nap countdown ends, with an optional delay"
     },
     "condition_type": {
-      "forecast_present": "An alarm is scheduled within the specified time",
-      "forecast_absent": "No alarm is scheduled within the specified time"
+      "forecast_present": "An alarm is scheduled within the search window",
+      "forecast_absent": "The forecast confirms no alarm is scheduled within the window"
     },
     "extra_fields": {
       "category": "Category",
       "alarm": "Alarm",
       "mode": "Active mode",
       "new_mode": "New mode",
-      "offset": "Offset",
-      "catch_up": "Catch-up tolerance",
-      "window": "Search duration from now"
+      "offset": "Offset from the selected time",
+      "catch_up": "Catch up on a known deadline (optional)",
+      "window": "Search window starting now"
     },
     "extra_fields_descriptions": {
-      "category": "To limit alarm and mode choices, select the category as the device. The lists here are independent, and incompatible filters never trigger the rule.",
-      "mode": "Active mode reported by the trigger or condition source.",
-      "offset": "From 0 to 24 hours, with one-second precision.",
-      "catch_up": "From 0 to 24 hours. Leave blank or set to zero to skip missed deadlines.",
-      "window": "Uses the alarm target time. To check for absence, select a shared category with coverage for the requested window."
+      "category": "Choose the Horéveil category device to limit every list to that category. When combining filters, use the same phone and category.",
+      "alarm": "A shared alarm can be selectable even if it is disabled or has no scheduled occurrence. Unavailable means the source no longer exposes the saved reference.",
+      "mode": "The category's active mode at the time of the event or in the forecast. Choose a mode from the alarm's category.",
+      "new_mode": "The mode selected after the change. Choose a mode from the filtered category.",
+      "offset": "From 0 to 24 hours. Leave at zero to use the scheduled time directly or react as soon as the event arrives.",
+      "catch_up": "From 0 to 24 hours for a deadline the integration already knows about. Leave blank or set to zero to disable catch-up. This setting does not extend the arrival window for phone events.",
+      "window": "Uses the scheduled alarm target time. The absence condition requires a current forecast covering the entire window and the selected references."
     }
   }
 }
