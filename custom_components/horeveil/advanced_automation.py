@@ -10,7 +10,7 @@ from homeassistant.helpers.selector import DurationSelector, SelectSelector
 from .const import STATE_ENTRIES
 from .realtime import event_uuid
 from .schedule_runtime import SCHEDULERS, forecast_is_current
-from .state_snapshot import MAX_SOUND_LEAD
+from .state_snapshot import MAX_SOUND_LEAD, forecast_catalog_source
 
 ALL = "all"
 NONE = "none"
@@ -102,14 +102,6 @@ def forecast_catalog(projection, snapshot):
     if catalog is not None and catalog.installation_id == snapshot.installation_id:
         return catalog
     return None
-
-
-def forecast_catalog_source(snapshot, category):
-    """Check that the forecast authorizes this catalogue item's category."""
-    if snapshot.targets is not None:
-        return category in (snapshot.targets.coverage or {})
-    # V1 has no declaration of the uncategorized source.
-    return category in snapshot.categories
 
 
 def category_selection(config, scope, stream):

@@ -359,7 +359,8 @@ class StateProjection:
                 return False, None, attributes
             validity = phone.forecast_validity
             if validity == "valid":
-                attributes = phone.card_forecast.attributes
+                devices = self.devices
+                attributes = phone.card_forecast.with_catalog(devices.catalogs.get(stream) if devices else None)
             return _known(validity, attributes)
         if (phone := self.phones.get(stream)) is None:
             return UNKNOWN

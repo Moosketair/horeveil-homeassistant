@@ -147,6 +147,14 @@ class StateSnapshot:
     target_epoch: int | None = None  # Local continuity barrier from the durable receiver guard.
 
 
+def forecast_catalog_source(snapshot, category):
+    """Check that the forecast authorizes this catalogue item's category."""
+    if snapshot.targets is not None:
+        return category in (snapshot.targets.coverage or {})
+    # V1 has no declaration of the uncategorized source.
+    return category in snapshot.categories
+
+
 def _category(row, scope, generated):
     _object(row, "id", "label", "configuration", "runtime")
     identity = event_uuid(row["id"])

@@ -41,7 +41,7 @@ class StateSensor(StateEntity, SensorEntity):
 
 class CardForecastSensor(StateSensor):
     _unrecorded_attributes = frozenset({"horeveil_card_schema", "phone_name", "generated_at", "received_at",
-                                        "forecast_until", "forecast_end", "categories", "coverage", "occurrences"})
+                                        "forecast_until", "forecast_end", "categories", "coverage", "occurrences", "alarms"})
 
 
 def _sensors(projection, stream, category, device, scope):

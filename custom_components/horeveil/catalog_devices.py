@@ -7,7 +7,7 @@ from homeassistant.core import callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
-from .const import DOMAIN, PAIRING_RUNTIME
+from .const import DOMAIN, PAIRING_RUNTIME, STATE_ENTRIES
 from .diagnostic_journal import observe
 from .schedule_runtime import schedule_changed, schedule_invalidate
 
@@ -221,6 +221,7 @@ class CatalogDevices:
     def update(self, stream, catalog, pairing_id=None):
         if catalog is not None and self._applied.get(stream) == (catalog.digest, catalog.generation):
             return
+        had_catalog = stream in self.catalogs
         self._applied.pop(stream, None)
         current = catalog if catalog is not None and catalog.enabled else None
         if current is None:
@@ -238,6 +239,10 @@ class CatalogDevices:
         self._refresh_devices(stream)
         if catalog is not None:
             self._applied[stream] = catalog.digest, catalog.generation
+        if current is not None or had_catalog:
+            state = self.hass.data.get(STATE_ENTRIES, {}).get(self.entry.entry_id)
+            if state is not None and stream in state.phones:
+                async_dispatcher_send(self.hass, state.signal(stream))
         schedule_changed(self.hass, self.entry.entry_id)
 
     def _refresh_devices(self, stream):

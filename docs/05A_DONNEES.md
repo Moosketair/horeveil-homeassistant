@@ -25,3 +25,11 @@ Le corps projeté est mis en cache en mémoire pour la durée d’une révision.
 ## Vérification ciblée
 
 Les deux environnements réutilisés de Core, 2026.10.0 et 2026.12.0, ont chacun passé les deux tests de `tests/qualify_card_forecast.py` et les quatorze tests de `tests/qualify_forecast_targets.py`. Les vecteurs couvrent les projections v1/v2, la couverture vide complète, les instants avant validité et à expiration, le retrait et la lecture d’une source manquante alors qu’une autre transmet. La suite existante vérifie également le traitement des références et la planification à volume élevé. Ce dernier contrôle mesure le moteur existant, pas le transport navigateur d’un capteur maximal.
+
+## Extension 05.B — Réveils sans occurrence connue
+
+Le champ facultatif `alarms` complète la projection valide avec les réveils du catalogue signé. Un tableau vide signifie que le catalogue applicable ne fournit aucun réveil dans le périmètre de la prévision. La valeur `null` signifie que le catalogue est absent ou incompatible. Les cartes conservent alors les réveils explicitement présents dans les occurrences autorisées.
+
+La jointure utilise la même entrée HA, le même flux, la même installation et une catégorie autorisée par la prévision. En v2, la déclaration de couverture identifie les catégories partagées, y compris les réveils sans catégorie lorsque cette source est explicitement déclarée. En v1, seules les catégories identifiées dans le snapshot autorisent une jointure. Le nom du catalogue exige à la fois le partage de noms du catalogue et celui des libellés de l’état. Le protocole suit indépendamment les révisions et générations des deux flux.
+
+Le signal d’une révision ou d’un retrait du catalogue actualise les attributs du capteur, même lorsque la révision de la prévision reste identique. Un état expiré ou non partagé omet les lignes et les noms. Recorder exclut `alarms` avec les autres métadonnées privées. Aucun champ de cette projection ne renseigne l’activation individuelle du réveil.
