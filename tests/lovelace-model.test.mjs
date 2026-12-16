@@ -95,6 +95,9 @@ test("editor initializes its form, pins its first filter and conceals old labels
     }
   };
   globalThis.document = {createElement:()=>new EventTarget()};
+  const originalNow = Date.now;
+  let editorNow = Date.parse(start);
+  Date.now = () => editorNow;
   try {
     await import("../custom_components/horeveil/frontend/editor.js");
     const editor = new (elements.get("horeveil-next-alarm-editor"))();
@@ -111,11 +114,18 @@ test("editor initializes its form, pins its first filter and conceals old labels
     assert.ok(!JSON.stringify(editor.form.schema).includes("Private"));
     editor.hass = {states:{...states},connected:true};
     assert.ok(JSON.stringify(editor.form.schema).includes("Private category"));
+    editorNow = Date.parse(end);
+    editor.update();
+    assert.ok(!JSON.stringify(editor.form.schema).includes("Private"));
+    editorNow = Date.parse(start);
+    editor.update();
+    assert.ok(JSON.stringify(editor.form.schema).includes("Private category"));
     const y = {...x,entity_id:"sensor.second"};
     editor.hass = {states:{[y.entity_id]:y}};
     const category = editor.form.schema.find(f=>f.name==="category");
     assert.ok(!JSON.stringify(category).includes("Private category"));
   } finally {
+    Date.now = originalNow;
     delete globalThis.HTMLElement;
     delete globalThis.customElements;
     delete globalThis.document;

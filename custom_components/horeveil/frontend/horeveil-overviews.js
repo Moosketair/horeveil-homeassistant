@@ -1,5 +1,5 @@
 import {NextAlarmEditor} from "./editor.js";
-import {dateLabel, element, observeSnapshot, selectSource, sources, watchConnection} from "./model.js";
+import {dateLabel, element, forecastDelay, observeSnapshot, selectSource, sources, watchConnection} from "./model.js";
 import {alarmRows, civilClock, covered, forecastData, overviewLabel, periods, planningRows} from "./overview-model.js";
 
 const css = `
@@ -58,6 +58,12 @@ function alarmTime(stamp, ctx) {
   return node;
 }
 
+function firstSound(row, ctx) {
+  const sound = Date.parse(row.sound_start), target = Date.parse(row.target_at);
+  return ctx.t("first_sound")+" · "+(ctx.clock.day(sound) === ctx.clock.day(target)
+    ? ctx.time.format(sound) : ctx.dateTime.format(sound));
+}
+
 function addMore(card, context, count) {
   if (count <= context.limit) return;
   const more = element("button",context.t("more"));
@@ -89,7 +95,7 @@ function renderAlarms(card, data, ctx) {
         detail.append(element("small",dateLabel(Date.parse(alarm.next.target_at),ctx.now,ctx.lang,ctx.zone,true)));
       }
       if (ctx.show("first_sound")) {
-        detail.append(element("small",ctx.t("first_sound")+" · "+ctx.time.format(Date.parse(alarm.next.sound_start))));
+        detail.append(element("small",firstSound(alarm.next,ctx)));
       }
     } else {
       const scope = {...ctx.config, alarms:[alarm.id]};
@@ -130,10 +136,7 @@ function renderPlanning(card, data, ctx) {
       const category = ctx.categories.get(alarm.category_id);
       if (ctx.show("category") && category) detail.append(element("small",category));
       if (ctx.show("first_sound") && alarm.target_at !== alarm.sound_start) {
-        const sound = Date.parse(alarm.sound_start);
-        detail.append(element("small",ctx.t("first_sound")+" · "+
-          (ctx.clock.day(sound) === ctx.clock.day(Date.parse(alarm.target_at))
-            ? ctx.time.format(sound) : ctx.dateTime.format(sound))));
+        detail.append(element("small",firstSound(alarm,ctx)));
       }
       row.append(detail,alarmTime(alarm.target_at,ctx));
       list.append(row);
@@ -265,8 +268,7 @@ for (const [kind, definition] of Object.entries(cardDefinitions)) {
         };
         render[kind](card,data,context);
         if (!document.hidden) {
-          let delay = Math.min(60_000,clock.start(clock.day(now)+86_400_000)-now,
-            Date.parse(data.attrs.forecast_until)-now);
+          let delay = Math.min(forecastDelay(source,now),clock.start(clock.day(now)+86_400_000)-now);
           for (const row of data.occurrences) {
             const deadline = Date.parse(row.target_at)+1;
             if (deadline > now) delay = Math.min(delay,deadline-now);
@@ -274,6 +276,9 @@ for (const [kind, definition] of Object.entries(cardDefinitions)) {
           // Max delay also resynchronizes layout after a manual clock change.
           this.timer = setTimeout(this.onWake,delay);
         }
+      }
+      if (data.status !== "valid" && source?.state === "valid" && !document.hidden) {
+        this.timer = setTimeout(this.onWake,forecastDelay(source,now));
       }
       this.shadowRoot.replaceChildren(this.styleSheet,card);
     }

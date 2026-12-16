@@ -58,9 +58,15 @@ export function forecastStatus(source, now) {
     return ["expired","not_shared"].includes(source.state) ? source.state : "unavailable";
   }
   const a = source.attributes;
-  const until = Date.parse(a.forecast_until);
-  if (!Number.isFinite(until) || now < Date.parse(a.generated_at)) return "unavailable";
+  const until = Date.parse(a.forecast_until), generated = Date.parse(a.generated_at);
+  if (!Number.isFinite(until) || !Number.isFinite(generated) || now < generated) return "unavailable";
   return now >= until ? "expired" : "valid";
+}
+
+export function forecastDelay(source, now) {
+  const {generated_at, forecast_until} = source.attributes;
+  const boundaries = [Date.parse(generated_at),Date.parse(forecast_until)];
+  return Math.min(60_000,...boundaries.filter(time => time > now).map(time => time-now));
 }
 
 export function forecast(source, config, now) {

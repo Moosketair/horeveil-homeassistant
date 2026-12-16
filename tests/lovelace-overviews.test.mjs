@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {alarmRows,civilClock,covered,forecastData,periods,planningRows} from "../custom_components/horeveil/frontend/overview-model.js";
+import {forecastDelay} from "../custom_components/horeveil/frontend/model.js";
 
 const start = "2026-03-28T22:00:00Z";
 const now = Date.parse("2026-03-28T22:15:00Z");
@@ -73,4 +74,11 @@ test("Unavailable, expired and withdrawn states never yield old alarm metadata",
     assert.deepEqual(forecastData(source,{},now),{status});
   }
   assert.deepEqual(forecastData(sensor({forecast_until:start}),{},now),{status:"expired"});
+});
+
+test("Local clock checks resume valid sensor snapshots after either boundary", () => {
+  const pending = sensor();
+  assert.equal(forecastDelay(pending,Date.parse(start)-15),15);
+  assert.equal(forecastDelay(pending,Date.parse(end)-20),20);
+  assert.equal(forecastDelay(pending,Date.parse(end)+100_000),60_000);
 });
